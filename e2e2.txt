@@ -1,0 +1,7 @@
+HEALTH: True
+BRIEFING: mode=local | ## Briefing â?? Demo v1.1.0 ~  ~ **Objetivo:** example.com Â· **Perfil:** stealth Â· **MetodologÃ­a:** PTES (quick) ~ **EjecuciÃ³n:** 5 pruebas â?? 5 â?? Â· 0 â?? Â· 0 pendientes ~  ~ ### Hallazgos clave ~ - Cabeceras de seguridad ausentes: strict-tr
+CHAT: mode= | 
+PDF: bytes=4108
+SPA-RESULTS: 404
+HISTORY: 1 mensajes
+PORT-STOP: 0

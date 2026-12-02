@@ -16,6 +16,18 @@ echo "[*] Instalando dependencias del backend ..."
 ".venv/bin/python" -m pip install -q --disable-pip-version-check -r backend/requirements.txt
 echo "[OK] Dependencias del backend."
 
+# Motor RAPTOR (explotacion agentic, gadievron/raptor) - opcional, recomendado
+if [ -f "third_party/raptor/raptor.py" ]; then
+  echo "[OK] Motor RAPTOR presente (third_party/raptor)."
+elif command -v git >/dev/null 2>&1; then
+  echo "[*] Descargando motor RAPTOR (third_party/raptor) ..."
+  git clone --depth 1 https://github.com/gadievron/raptor third_party/raptor >/dev/null 2>&1 \
+    && echo "[OK] RAPTOR: modo agentic listo (la explotacion completa necesita el CLI claude y clave)." \
+    || echo "[i] No se pudo clonar RAPTOR: la prueba de explotacion indicara como activarlo."
+else
+  echo "[i] Sin git: RAPTOR se activara cuando clones third_party/raptor."
+fi
+
 if [ ! -f "frontend/build/index.html" ]; then
   if command -v npm >/dev/null 2>&1; then
     echo "[*] frontend/build no existe: compilando la interfaz ..."

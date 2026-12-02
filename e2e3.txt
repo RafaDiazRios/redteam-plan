@@ -1,0 +1,5 @@
+HEALTH: True
+CHAT: {"detail":[{"type":"json_invalid","loc":["body",0],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting value"}}]}
+SPA-HAS-ROOT-DIV: True
+HISTORY: 1 mensajes
+PORT-STOP: 0

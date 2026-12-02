@@ -1,0 +1,13 @@
+
+  https://cra.link/deployment
+
+
+BUILD: 0
+HEALTH: True
+PLAN: id=4 | pruebas=5 | fases=Reconocimiento (pasivo) / Escaneo (low & slow) / Verificación (sin exploits) / Reporting (local)
+FINAL-STATUS: completed
+[1] Resolución pasiva vía DoH -> pass rc=0 306ms
+[2] Cabeceras HTTP (UA de navegador) -> pass rc=0 257ms
+[3] Escaneo lento de puertos (low & slow) -> pass rc=0 103910ms
+[4] Análisis TLS/SSL (pasivo) -> pass rc=0 350ms
+[5] Informe consolidado -> pass rc=0 100ms

@@ -54,6 +54,24 @@ def _facts(test):
         f["ips"] = r.get("ipv4")
     elif tool == "final_report":
         f["hallazgos"] = ["%s: %s" % (x.get("type"), x.get("detail")) for x in r.get("findings", [])]
+    elif tool == "ad_roles":
+        f["rol"] = r.get("rol")
+        f["es_dc"] = r.get("es_dc")
+        f["puertos_ad"] = r.get("puertos_ad")
+    elif tool == "ad_kerberos":
+        f["kerberos_usuarios"] = r.get("usuarios_validos")
+        f["tickets_locales"] = r.get("tickets_locales")
+        f["realm"] = r.get("realm")
+    elif tool == "ntlm_info":
+        f["ntlm_resumen"] = r.get("resumen")
+        f["target_info"] = r.get("target_info")
+    elif tool == "smb_shares":
+        f["shares"] = r.get("shares")
+        f["sysvol"] = r.get("sysvol")
+    elif tool == "raptor_run":
+        f["raptor_report"] = (r.get("report") or "")[-70:]
+    if r.get("resumen"):
+        f["resumen"] = r.get("resumen")
     if r.get("error"):
         f["error"] = str(r.get("error"))[:200]
     return f
@@ -115,6 +133,22 @@ def _prioridades(ctx, facts, ports):
     rutas = [r for f in facts.values() for r in (f.get("rutas") or [])]
     if rutas:
         prios.append("Rutas expuestas (%s): prueba credenciales por defecto, ficheros de backup y paneles de login." % ", ".join(rutas[:5]))
+    for f in facts.values():
+        if f.get("es_dc"):
+            prios.append("Objetivo = Controlador de Dominio: aquí Pass-the-Hash/Overpass-the-Hash y el ticket krbtgt mueven todo el dominio; SYSVOL/GPO también viajan por 445.")
+            break
+    for f in facts.values():
+        if f.get("ntlm_resumen"):
+            prios.append("NTLM: %s. Con el hash NT (no hace falta la contraseña): Pass-the-Hash por 445/5985; firmado no lo bloquea, solo firma los paquetes." % f["ntlm_resumen"])
+    for f in facts.values():
+        if f.get("kerberos_usuarios"):
+            prios.append("Kerberos: usuarios válidos %s. Password spraying suave (1 intento/usuario) no bloquea; y con cualquier cuenta: acceso directo." % ", ".join(f["kerberos_usuarios"][:5]))
+    for f in facts.values():
+        if f.get("shares"):
+            prios.append("Shares SMB %s: IPC$ para enumerar; SYSVOL = DC (GPO y contraseñas cifradas: gpppassword); escritura = drop & ejecuta." % ", ".join(f["shares"][:5]))
+    for f in facts.values():
+        if f.get("raptor_resumen"):
+            prios.append("RAPTOR: %s — informe agentic completo en results/plan_*/raptor_report.md." % (f["raptor_resumen"][:120]))
     if not prios:
         if ports:
             prios.append("Superficie mínima (solo %s): el juego está en la capa web — tecnologías, rutas y configuración." % ", ".join(map(str, ports)))
@@ -152,6 +186,16 @@ def _local_briefing(ctx) -> str:
                 lines.append("- TLS: caduca en %s días; versiones: %s" % (f["cert_dias"], ", ".join(f.get("tls_versiones") or [])))
             if f.get("ips"):
                 lines.append("- IPs: %s" % ", ".join(f["ips"]))
+            if f.get("rol"):
+                lines.append("- AD: %s" % f["rol"])
+            if f.get("ntlm_resumen"):
+                lines.append("- NTLM: %s" % f["ntlm_resumen"])
+            if f.get("kerberos_usuarios") is not None:
+                lines.append("- Kerberos: %s (tickets locales: %s)" % (", ".join(f["kerberos_usuarios"][:5]) or "ninguno", f.get("tickets_locales")))
+            if f.get("shares") is not None:
+                lines.append("- Shares: %s" % (", ".join(f["shares"][:6]) or "ninguna visible"))
+            if f.get("raptor_resumen"):
+                lines.append("- RAPTOR: %s" % f["raptor_resumen"])
     else:
         lines.append("- Sin resultados todavía: ejecuta el plan y vuelvo con el análisis.")
     lines.append("")
@@ -205,6 +249,40 @@ def _local_reply(ctx, question) -> str:
                 "El fichero vive en results/plan_%d/informe.html dentro del proyecto." % ctx["plan"]["id"])
     if any(k in q for k in ["estrateg", "siguiente", "paso", "prioridad", "hago", "ahora", "recomienda"]):
         return _local_briefing(ctx)
+    if any(k in q for k in ["kerberos", "klist", "ticket", "krbtgt", "as-req"]):
+        for f in facts.values():
+            if f.get("kerberos_usuarios") is not None:
+                return ("**Kerberos (pasivo):** usuarios válidos vía AS-REQ: %s. Tickets locales: %s. "
+                        "Siguiente: password spraying suave (1 intento/usuario) y, con cualquier hash, Pass-the-Hash sobre 445/5985."
+                        % (", ".join(f["kerberos_usuarios"][:6]) or "ninguno", f.get("tickets_locales")))
+        return "Sin resultados Kerberos: ejecuta «Windows-AD: Kerberos pasivo» (aparece en profundidad completa)."
+    if any(k in q for k in ["ntlm", "pass-the-hash", "pth", "hash"]):
+        for f in facts.values():
+            if f.get("ntlm_resumen"):
+                return ("**NTLM:** %s. Con el hash NT (no hace falta la contraseña): Pass-the-Hash por 445/5985; "
+                        "firmado no lo bloquea, solo firma los paquetes." % f["ntlm_resumen"])
+        return "Sin negociación NTLM todavía: ejecuta «Windows-AD: NTLM / Pass-the-Hash (pasivo)»."
+    if any(k in q for k in ["smb", "compart", "share", "ipc"]):
+        for f in facts.values():
+            if f.get("shares") is not None:
+                return ("**Shares SMB:** %s. IPC$ = enumeración; SYSVOL/NETLOGON = DC (GPO, gpppassword); "
+                        "si hay escritura: drop & ejecuta." % (", ".join(f["shares"]) or "ninguna visible (restringido)"))
+        return "Sin shares todavía: ejecuta «Windows-AD: comparticiones SMB»."
+    if any(k in q for k in ["dominio", "controlador", "windows-ad", "dc"]):
+        for f in facts.values():
+            if f.get("rol"):
+                return ("**Windows-AD:** %s (puertos: %s). %s"
+                        % (f["rol"], ", ".join(map(str, f.get("puertos_ad") or [])),
+                           "Es DC: todo Pass-the-Hash/Kerberos aquí mueve el dominio." if f.get("es_dc")
+                           else "No parece DC: busca los DCs por DNS (SRV) o prueba otro objetivo."))
+        return "Sin detección AD: ejecuta «Windows-AD: rol» — si el objetivo no es DC, también lo indica."
+    if any(k in q for k in ["raptor", "explot", "motor"]):
+        for f in facts.values():
+            if f.get("raptor_resumen"):
+                return ("**RAPTOR:** %s. Informe agentic completo: results/plan_%d/raptor_report.md; "
+                        "misión: results/plan_%d/raptor_mission.md (sin CLI 'claude' queda preparada para lanzar a mano)."
+                        % (f["raptor_resumen"], ctx["plan"]["id"], ctx["plan"]["id"]))
+        return "RAPTOR no ejecutado aún: aparece en la fase «Explotación» (lo instala install.bat: third_party/raptor)."
     if any(k in q for k in ["hola", "buenas", "hey", "quien", "quién", "eres"]):
         return "Soy tu Companion: he leído todos los resultados de este plan. Pregúntame por **puertos, web, TLS, errores, informe** o pídeme **estrategia**."
     return "Pregúntame por **puertos, web, TLS, errores, informe o estrategia**. Mientras, aquí va mi análisis:\n\n" + _local_briefing(ctx)

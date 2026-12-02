@@ -1,0 +1,41 @@
+GEN: ok
+== ntlm_info (rc=0) ==
+[i] Sin 445/SMB2 (probÚ 3.1.1+contexts y 2.x): [WinError 10054] Se ha forzado la interrupci¾n de una conexi (+no es Windows?)
+------------------------------------------------------------
+{
+  "tool": "ntlm_info",
+  "target": "127.0.0.1",
+  "started_at": "2026-12-02T15:18:28.069068+00:00",
+  "error": null,
+  "puerto": 445,
+  "smb2": false,
+  "resumen": "Sin 445/SMB2 (probÚ 3.1.1+contexts y 2.x): [WinError 10054] Se ha forzado la interrupci¾n de una conexi (+no es Windows?)",
+NTLM-JSON: ntlm_v2= firmado= target= dominio_nb= flags=
+== ad_roles (rc=0) ==
+[-] 88/TCP cerrado o filtrado (Kerberos (KDC))
+[-] 389/TCP cerrado o filtrado (LDAP)
+[-] 636/TCP cerrado o filtrado (LDAPS)
+[-] 3268/TCP cerrado o filtrado (Global Catalog)
+[-] 464/TCP cerrado o filtrado (kpasswd)
+[*] 135/TCP abierto (RPC EPM)
+== ad_kerberos (rc=0) ==
+[*] Target: 127.0.0.1 À Realm (heurÝstica): 127.0.0.1
+[*] CachÚ local (klist): 0 tickets krbtgt/...
+[-] administrator@127.0.0.1: sin 88/TCP o error: [WinError 10061] No se puede establecer una conexi¾n ya que 
+[-] admin@127.0.0.1: sin 88/TCP o error: [WinError 10061] No se puede establecer una conexi¾n ya que 
+[-] guest@127.0.0.1: sin 88/TCP o error: [WinError 10061] No se puede establecer una conexi¾n ya que 
+[-] krbtgt@127.0.0.1: sin 88/TCP o error: [WinError 10061] No se puede establecer una conexi¾n ya que 
+== smb_shares (rc=0) ==
+[i] Ninguna compartici¾n visible: prueba con credenciales vßlidas o directamente 445/NTLM. Salida: No hay entradas en la lista.
+
+
+------------------------------------------------------------
+{
+  "tool": "smb_shares",
+== raptor_run (rc=0) ==
+[*] Motor: C:\Users\rafae\.cline\data\workspaces\chat\redteam-plan\third_party\raptor
+[*] CLI Claude: NO (modo agentic: npm i -g @anthropic-ai/claude-code + clave)
+[i] Motor presente pero sin CLI 'claude': instala Claude Code (npm i -g @anthropic-ai/claude-code) + clave; la misi¾n estß preparada.
+[*] raptor.py --help: ERROR (motor operativo)
+------------------------------------------------------------
+{

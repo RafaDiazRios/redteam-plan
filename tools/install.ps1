@@ -44,6 +44,21 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host '[OK] Dependencias del backend.'
 
+# Motor RAPTOR (explotacion agentic, gadievron/raptor) - opcional, recomendado
+if (Test-Path 'third_party\raptor\raptor.py') {
+    Write-Host '[OK] Motor RAPTOR presente (third_party\raptor).'
+} else {
+    $gcmd = Get-Command git -ErrorAction SilentlyContinue
+    if ($gcmd) {
+        Write-Host '[*] Descargando motor RAPTOR (third_party\raptor) ...'
+        & $gcmd.Source clone --depth 1 https://github.com/gadievron/raptor (Join-Path $Root 'third_party\raptor') 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) { Write-Host '[OK] RAPTOR: modo agentic listo (la explotacion completa necesita el CLI "claude" y clave).' }
+        else { Write-Host '[i] No se pudo clonar RAPTOR: la prueba de explotacion indicara como activarlo.' }
+    } else {
+        Write-Host '[i] Sin git: RAPTOR se activara cuando clones third_party/raptor.'
+    }
+}
+
 # 3) Interfaz: incluida ya compilada; solo se compila si falta (y hay Node)
 if (-not (Test-Path 'frontend\build\index.html')) {
     $npm = Get-Command npm.cmd -ErrorAction SilentlyContinue

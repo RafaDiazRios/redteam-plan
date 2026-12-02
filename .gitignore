@@ -7,6 +7,7 @@ artifacts/
 results/
 reports/
 node_modules/
+third_party/
 .env
 uvicorn.*.log
 uvicorn.pid

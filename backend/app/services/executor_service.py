@@ -62,6 +62,8 @@ async def execute_test(test: TestItem, plan: Plan, db) -> TestItem:
     results_file = results_dir / f"test_{test.id}.json"
     stealth = getattr(plan, "profile", "normal") == "stealth"
     timeout = settings.TEST_TIMEOUT + (60 if stealth else 0)
+    if test.artifact_type == "raptor_run":
+        timeout += 300  # el modo agentic (RAPTOR / Claude Code) necesita margen extra
 
     test.status = "running"
     test.output = ""

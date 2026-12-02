@@ -238,10 +238,16 @@ function PlanDetail() {
           </div>
           <div className="flex items-center gap-2">
             {tests.some((x) => x.status === 'pass' || x.status === 'fail') && (
-              <Link to={`/results?plan=${plan.id}`}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-gray-800 border border-gray-700 text-xs text-gray-300 hover:text-white">
-                <BarChart3 size={13} /> {t('nav.results')}
-              </Link>
+              <>
+                <Link to={`/results?plan=${plan.id}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-gray-800 border border-gray-700 text-xs text-gray-300 hover:text-white">
+                  <BarChart3 size={13} /> {t('nav.results')}
+                </Link>
+                <a href={`${apiBase}/api/plans/${plan.id}/report.pdf`} target="_blank" rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-gray-800 border border-gray-700 text-xs text-gray-300 hover:text-white">
+                  <FileText size={13} /> {t('results.pdf')}
+                </a>
+              </>
             )}
             {reportTest && (
               <a href={`${apiBase}/results/plan_${plan.id}/informe.html`} target="_blank" rel="noreferrer"

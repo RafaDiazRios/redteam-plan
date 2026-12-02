@@ -70,6 +70,8 @@ Funciona igual de nativo en Windows (físico o VM) —solo requiere Python y Nod
 | NIDS / rate-limiting | Puerto-scanner **low & slow**: solo puertos comunes, 1 conexión cada 0,2-1,0 s, nunca en ráfaga; banners y rutas web en secuencial, no en paralelo. |
 | Correlación temporal (SOC) | **Jitter** de 2-6 s entre pruebas y pausas aleatorias entre conexiones: no hay patrón maquinal que agregar. |
 | Administradores | Sin privilegios: solo conexiones salientes (80/443/8080/8443...). Solo escribe en su propia carpeta (`artifacts/`, `results/`). |
+| Logs del objetivo | Solo lo mínimo: 1-2 SYN por puerto, 1 petición HTTP, 1 AS-REQ de Kerberos (evento 4768). Sin 4624/4625 (ningún login) hasta que lances el Pass-the-Hash. |
+| RAPTOR (explotación) | Motor agentic (gadievron/raptor) sobre Claude Code: usa solo herramientas estándar (nmap/curl/openssl...) y deja su informe en `results/plan_*/raptor_report.md`. |
 
 Cada resultado marca `"stealth": true` y el informe final indica el perfil usado. Sin clave de IA, además, el plan "stealth" no toca la red más de lo necesario: 5 pruebas, todas pasivas.
 

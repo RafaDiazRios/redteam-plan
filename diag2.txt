@@ -1,0 +1,48 @@
+GEN: ok
+== ad_roles (rc=0) ==
+[-] 88/TCP cerrado o filtrado (Kerberos (KDC))
+[-] 389/TCP cerrado o filtrado (LDAP)
+[-] 636/TCP cerrado o filtrado (LDAPS)
+[-] 3268/TCP cerrado o filtrado (Global Catalog)
+[-] 464/TCP cerrado o filtrado (kpasswd)
+[*] 135/TCP abierto (RPC EPM)
+[*] 445/TCP abierto (SMB)
+[-] 5985/TCP cerrado o filtrado (WinRM)
+== ntlm_info (rc=0) ==
+[i] Sin 445/TCP o SMB2: [WinError 10054] Se ha forzado la interrupciæn de una conexiæn existente por el  (+no es Windows?)
+------------------------------------------------------------
+{
+  "tool": "ntlm_info",
+  "target": "127.0.0.1",
+  "started_at": "2026-12-02T15:08:27.321303+00:00",
+  "error": null,
+  "puerto": 445,
+== ad_kerberos (rc=0) ==
+[*] Target: 127.0.0.1 ¿ Realm (heur›stica): 0.0.1
+[*] Cach⁄ local (klist): 0 tickets krbtgt/...
+[-] administrator@0.0.1: sin 88/TCP o error: can't concat str to bytes
+[-] admin@0.0.1: sin 88/TCP o error: can't concat str to bytes
+[-] guest@0.0.1: sin 88/TCP o error: can't concat str to bytes
+[-] krbtgt@0.0.1: sin 88/TCP o error: can't concat str to bytes
+[-] svc_sql@0.0.1: sin 88/TCP o error: can't concat str to bytes
+[-] backup@0.0.1: sin 88/TCP o error: can't concat str to bytes
+== smb_shares (rc=0) ==
+[i] Ninguna comparticiæn visible: prueba con credenciales vﬂlidas o directamente 445/NTLM.
+------------------------------------------------------------
+{
+  "tool": "smb_shares",
+  "target": "127.0.0.1",
+  "started_at": "2026-12-02T15:08:27.555740+00:00",
+  "error": null,
+  "metodo": "net view (Windows)",
+== raptor_run (rc=0) ==
+[*] Motor: C:\Users\rafae\.cline\data\workspaces\chat\redteam-plan\third_party\raptor
+[*] CLI Claude: NO (modo agentic: npm i -g @anthropic-ai/claude-code + clave)
+[i] Motor presente pero sin CLI 'claude': instala Claude Code (npm i -g @anthropic-ai/claude-code) + clave; la misiæn estﬂ preparada.
+[*] raptor.py --help: ERROR (motor operativo)
+------------------------------------------------------------
+{
+  "tool": "raptor_run",
+  "target": "example.com",
+  "started_at": "2026-12-02T15:08:27.705652+00:00",
+  "error": null,

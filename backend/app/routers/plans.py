@@ -1,4 +1,4 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from sqlalchemy import select, func, delete as sql_delete, update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
@@ -160,3 +160,12 @@ async def delete_plan(plan_id: int, db: AsyncSession = Depends(get_db)):
     await db.execute(sql_delete(Plan).where(Plan.id == plan_id))
     await db.commit()
     return {"message": f"Plan {plan_id} eliminado"}
+
+
+@router.get("/{plan_id}/report.pdf")
+async def report_pdf(plan_id: int, db: AsyncSession = Depends(get_db)):
+    """Informe de resultados en PDF (reportlab; funciona sin clave de IA)."""
+    from app.services import report_pdf_service
+    pdf = await report_pdf_service.build_pdf(db, plan_id)
+    return Response(content=pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": 'inline; filename="informe_plan_%d.pdf"' % plan_id})

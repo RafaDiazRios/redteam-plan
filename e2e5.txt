@@ -1,0 +1,5 @@
+HEALTH: True
+CHAT: {"mode":"local","reply":"**Puertos abiertos:** 80, 443, 8080. Los alternativos (8080) suelen estar menos vigilados: repite ah› cabeceras, rutas y banners."}
+SPA-HAS-ROOT-DIV: True
+HISTORY: 1 mensajes
+PORT-STOP: 0

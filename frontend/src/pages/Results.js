@@ -172,6 +172,21 @@ function Results() {
     </button>
   );
 
+  const pdfBtn = data && executed.length > 0 && (
+    <a href={`${apiBase}/api/plans/${data.plan.id}/report.pdf`} target="_blank" rel="noreferrer"
+      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-red-600/20 border border-red-600/40 text-xs text-red-300 hover:bg-red-600/30">
+      <FileText size={13} /> {t('results.pdf')}
+    </a>
+  );
+
+  const raptorRep = data ? data.tests.find((x) => x.results_json && x.results_json.tool === 'raptor_run' && x.results_json.report) : null;
+  const raptorLink = raptorRep && (
+    <a href={`${apiBase}/results/plan_${data.plan.id}/raptor_report.md`} target="_blank" rel="noreferrer"
+      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-gray-800 border border-gray-700 text-xs text-gray-300 hover:text-white">
+      <FileText size={13} /> RAPTOR.md
+    </a>
+  );
+
   const reportLink = reportTest && (
     <a href={`${apiBase}/results/plan_${data.plan.id}/informe.html`} target="_blank" rel="noreferrer"
       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-gray-800 border border-gray-700 text-xs text-gray-300 hover:text-white">
@@ -219,7 +234,7 @@ function Results() {
   return (
     <div>
       <PageHeader icon={BarChart3} title={t('results.title')} subtitle={t('results.subtitle')}
-        actions={<>{planSelect}{exportBtn}{reportLink}</>} />
+        actions={<>{planSelect}{exportBtn}{pdfBtn}{reportLink}{raptorLink}</>} />
       <ErrorNote message={error} />
       {!data ? (
         <p className="text-gray-500 text-sm">{t('common.loading')}</p>

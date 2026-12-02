@@ -1,0 +1,15 @@
+GEN: ok
+== ntlm_info (rc=0) ==
+[i] Sin 445/SMB2 (probÚ 3.1.1+contexts y 2.x): [WinError 10054] Se ha forzado la interrupci¾n de una conexi (+no es Windows?)
+------------------------------------------------------------
+{
+  "tool": "ntlm_info",
+  "target": "127.0.0.1",
+  "started_at": "2026-12-02T15:21:31.675206+00:00",
+  "error": null,
+  "puerto": 445,
+  "debug_ultimo": "[WinError 10054] Se ha forzado la interrupci¾n de una conexi",
+  "smb2": false,
+  "resumen": "Sin 445/SMB2 (probÚ 3.1.1+contexts y 2.x): [WinError 10054] Se ha forzado la interrupci¾n de una conexi (+no es Windows?)",
+  "finished_at": "2026-12-02T15:21:31.675206+00:00"
+NTLM-JSON: ntlm_v2= firmado= target= dominio_nb= dialecto= flags=

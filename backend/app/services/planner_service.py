@@ -88,6 +88,25 @@ def template_plan(target: str, scope: str, methodology: str, depth: str, profile
         exploitation.append(_test(next_order(), "Sondeo de errores SQL",
                                   "Lanza peticiones con comilla simple y busca errores visibles de base de datos (posibles falsos positivos).",
                                   "python", artifact_type="sqli_probe"))
+        exploitation.append(_test(next_order(), "Explotación con RAPTOR (motor agentic)",
+                                  "Motor RAPTOR (gadievron/raptor) vía Claude Code: investiga el objetivo con nuestros resultados y propone/ejecuta explotación. Si falta third_party/raptor o el CLI 'claude', la prueba indica cómo activarlo.",
+                                  "python", artifact_type="raptor_run"))
+
+    ad = []
+    if level >= 2:
+        ad.append(_test(next_order(), "Windows-AD: rol (¿Controlador de Dominio?)",
+                        "Solo conexiones TCP a puertos AD (88/389/636/3268/464/135/445/5985/9389): cero tráfico de login, cero alertas.",
+                        "python", artifact_type="ad_roles"))
+        ad.append(_test(next_order(), "Windows-AD: NTLM / Pass-the-Hash (pasivo)",
+                        "Negociación NTLMSSP sobre SMB2: extrae dominio, nombre de máquina y capacidades (NTLMv2, firmado, 128 bits): justo lo que necesitas para Pass-the-Hash, sin ni un intento de login.",
+                        "python", artifact_type="ntlm_info"))
+    if level >= 3:
+        ad.append(_test(next_order(), "Windows-AD: Kerberos pasivo",
+                        "AS-REQ sin preautenticación a 88/TCP (técnica tipo kerbrute): enumera cuentas válidas; además lee el caché local con klist.",
+                        "python", artifact_type="ad_kerberos"))
+        ad.append(_test(next_order(), "Windows-AD: comparticiones SMB",
+                        "Vista pasiva de comparticiones (net view / smbclient -N) e IPC$: terreno para moverse después con hashes.",
+                        "python", artifact_type="smb_shares"))
 
     reporting = [
         _test(next_order(), "Informe consolidado",
@@ -99,12 +118,14 @@ def template_plan(target: str, scope: str, methodology: str, depth: str, profile
         {"order": 1, "name": "Reconocimiento", "tests": recon},
         {"order": 2, "name": "Escaneo y Enumeración", "tests": scanning},
         {"order": 3, "name": "Explotación (verificación)", "tests": exploitation},
-        {"order": 4, "name": "Post-Explotación / Reporting", "tests": reporting},
     ]
+    if ad:
+        phases.append({"order": 4, "name": "Windows-AD (pasivo)", "tests": ad})
+    phases.append({"order": 5, "name": "Post-Explotación / Reporting", "tests": reporting})
     total = counter["n"]
     summary = (f"Plan {methodology} de profundidad '{depth}' contra {target} (alcance: {scope or 'sin definir'}). "
-               f"{total} pruebas en 4 fases, basadas en la biblioteca técnica integrada: "
-               "100% ejecutable en local y sin dependencias.")
+               f"{total} pruebas en {len(phases)} fases (incluye Windows-AD pasivo y motor RAPTOR), "
+               "basadas en la biblioteca técnica integrada: 100% ejecutable en local y sin dependencias.")
     return {"summary": summary, "phases": phases}
 
 PLAN_SYSTEM = """You are a senior red team lead. You design practical, SAFE, non-destructive testing plans for authorized engagements. You answer with strict JSON only: no prose, no markdown."""
@@ -114,7 +135,7 @@ AI_PLAN_TEMPLATE = """Design a red team testing plan.
 TARGET: {target}
 SCOPE: {scope}
 METHODOLOGY: {methodology}
-DEPTH: {depth} (quick = 5-6 tests, standard = 9-11, full = 12-14)
+DEPTH: {depth} (quick = 5-6 tests, standard = 9-14, full = 12-18)
 PROFILE: {profile} (if "stealth": design for invisibility: passive/DoH resolution, sequential low-rate connections, LOLBins, no persistence)
 TESTS RUN ON: {os_name}
 
@@ -255,10 +276,29 @@ def _stealth_plan(target: str, scope: str, methodology: str, depth: str) -> dict
               "Solo handshakes TLS: sin payloads ni exploits; el SOC solo ve negociaciones normales.",
               "python", artifact_type="tls_check"),
     ]
-    if depth == "full":
+    if depth != "quick":
         exploitation.append(_test(next_order(), "Sondeo SQL (lento)",
                                  "5 GET con pausa; errores pasivos, sin fuerza bruta.",
                                  "python", artifact_type="sqli_probe"))
+        exploitation.append(_test(next_order(), "Explotación con RAPTOR (motor agentic)",
+                                 "Motor RAPTOR (gadievron/raptor) vía Claude Code, en modo low & slow: investiga con nuestros resultados y propone explotación. Sin third_party/raptor o 'claude', indica cómo activarlo.",
+                                 "python", artifact_type="raptor_run"))
+
+    ad = []
+    if depth != "quick":
+        ad.append(_test(next_order(), "Windows-AD: rol (¿Controlador de Dominio?)",
+                        "Solo conexiones TCP a puertos AD: pasivo y silencioso.",
+                        "python", artifact_type="ad_roles"))
+        ad.append(_test(next_order(), "Windows-AD: NTLM / Pass-the-Hash (pasivo)",
+                        "Negociación NTLMSSP sobre SMB2: 2 paquetes y cierro; dominio, máquina y capacidades sin ni un login.",
+                        "python", artifact_type="ntlm_info"))
+    if depth == "full":
+        ad.append(_test(next_order(), "Windows-AD: Kerberos pasivo",
+                        "AS-REQ sin preauth (tipo kerbrute) + klist local: 1 conexión por usuario.",
+                        "python", artifact_type="ad_kerberos"))
+        ad.append(_test(next_order(), "Windows-AD: comparticiones SMB",
+                        "Vista pasiva de comparticiones (net view / smbclient -N).",
+                        "python", artifact_type="smb_shares"))
 
     reporting = [
         _test(next_order(), "Informe consolidado",
@@ -269,11 +309,13 @@ def _stealth_plan(target: str, scope: str, methodology: str, depth: str) -> dict
         {"order": 1, "name": "Reconocimiento (pasivo)", "tests": recon},
         {"order": 2, "name": "Escaneo (low & slow)", "tests": scanning},
         {"order": 3, "name": "Verificación (sin exploits)", "tests": exploitation},
-        {"order": 4, "name": "Reporting (local)", "tests": reporting},
     ]
+    if ad:
+        phases.append({"order": 4, "name": "Windows-AD (pasivo, sin credenciales)", "tests": ad})
+    phases.append({"order": 5, "name": "Reporting (local)", "tests": reporting})
     total = counter["n"]
     summary = (f"Plan {methodology} 'stealth' contra {target} (alcance: {scope or 'sin definir'}). "
-               f"{total} pruebas en 4 fases, 100% nativas de Windows (python/curl, sin instalar nada): "
-               "resolución vía DoH, 1 conexión cada 0,2-1,0 s, jitter entre pruebas y sin persistencia: "
-               "poco o nada que detectar para EDR/AV, SIEM o IDS.")
+               f"{total} pruebas en {len(phases)} fases (incluye Windows-AD pasivo y RAPTOR), 100% nativas de "
+               "Windows (python/curl, sin instalar nada): resolución vía DoH, 1 conexión cada 0,2-1,0 s, "
+               "jitter entre pruebas y sin persistencia: poco o nada que detectar para EDR/AV, SIEM o IDS.")
     return {"summary": summary[:1000], "phases": phases}

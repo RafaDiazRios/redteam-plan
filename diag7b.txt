@@ -1,0 +1,5 @@
+Target: 127.0.0.1
+[2.x-96B] EXC: ConnectionResetError: [WinError 10054] Se ha forzado la interrupci¾n de una conexi¾n existente por el host remoto
+[3.1.1-164B] EXC: ConnectionResetError: [WinError 10054] Se ha forzado la interrupci¾n de una conexi¾n existente por el host remoto
+Longitudes: 2.x=96 3.1.1=168 (contexts offset=112)
+
