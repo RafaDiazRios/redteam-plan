@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+redteam_plan.db
+artifacts/
+results/
+reports/
+node_modules/
+.env
+uvicorn.*.log
+uvicorn.pid
+.uvicorn.pid
+frontend/build/404.html
+*.log
+dist/

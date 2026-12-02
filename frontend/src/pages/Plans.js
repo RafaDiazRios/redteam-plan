@@ -1,0 +1,188 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { FolderOpen, Loader2, Plus, RotateCcw, Target, Trash2 } from 'lucide-react';
+import { useApp } from '../context';
+import { useTranslation } from '../i18n/translations';
+import { Chip, ErrorNote, PageHeader, ProgressBar, StatusBadge } from '../components';
+
+const DEPTHS = ['quick', 'standard', 'full'];
+const METHODS = ['PTES', 'OSSTMM', 'OWASP WSTG', 'Custom'];
+const PROFILES = ['normal', 'stealth'];
+
+export default function Plans() {
+  const { lang, apiBase } = useApp();
+  const { t } = useTranslation(lang);
+  const navigate = useNavigate();
+  const [plans, setPlans] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [aiAvailable, setAiAvailable] = useState(false);
+  const [form, setForm] = useState({ name: '', target: '', scope: '', methodology: 'PTES', depth: 'standard', profile: 'stealth', use_ai: false });
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(`${apiBase}/api/plans`);
+      if (!res.ok) throw new Error('bad');
+      setPlans(await res.json());
+      setError('');
+    } catch (err) {
+      setError(t('common.apiError'));
+    } finally {
+      setLoading(false);
+    }
+  }, [apiBase, t]);
+
+  useEffect(() => { load(); }, [load]);
+
+  // Polling mientras algún plan se esté ejecutando (progreso en vivo)
+  useEffect(() => {
+    if (!plans.some((p) => p.status === 'running')) return undefined;
+    const iv = setInterval(load, 2500);
+    return () => clearInterval(iv);
+  }, [plans, load]);
+
+  useEffect(() => {
+    fetch(`${apiBase}/api/health`).then((r) => r.json()).then((h) => setAiAvailable(!!h.ai_available)).catch(() => {});
+  }, [apiBase]);
+
+  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!form.name.trim() || !form.target.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch(`${apiBase}/api/plans/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(form),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || t('common.error'));
+      navigate(`/plans/${data.id}`);
+    } catch (err) {
+      setError(err.message || t('common.apiError'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (id) => {
+    if (!window.confirm(t('plans.deleteConfirm'))) return;
+    const res = await fetch(`${apiBase}/api/plans/${id}`, { method: 'DELETE' });
+    if (!res.ok) setError((await res.json()).detail || t('common.error'));
+    else { setError(''); load(); }
+  };
+
+  const reset = async (id) => {
+    const res = await fetch(`${apiBase}/api/plans/${id}/reset`, { method: 'POST' });
+    if (!res.ok) setError((await res.json()).detail || t('common.error'));
+    else { setError(''); load(); }
+  };
+
+  const inputCls = 'w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm placeholder-gray-600 focus:outline-none focus:border-red-500';
+
+  return (
+    <div>
+      <PageHeader icon={Target} title={t('plans.title')} subtitle={t('plans.subtitle')} />
+      <ErrorNote message={error} />
+
+      <form onSubmit={submit} className="bg-gray-900/70 border border-gray-800 rounded-xl p-5 mb-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs text-gray-500 mb-1.5 uppercase tracking-wide">{t('form.name')}</label>
+            <input className={inputCls} value={form.name} onChange={set('name')} placeholder={t('form.namePh')} />
+          </div>
+          <div>
+            <label className="block text-xs text-gray-500 mb-1.5 uppercase tracking-wide">{t('form.target')}</label>
+            <input className={inputCls} value={form.target} onChange={set('target')} placeholder={t('form.targetPh')} />
+          </div>
+          <div>
+            <label className="block text-xs text-gray-500 mb-1.5 uppercase tracking-wide">{t('form.methodology')}</label>
+            <select className={inputCls} value={form.methodology} onChange={set('methodology')}>
+              {METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs text-gray-500 mb-1.5 uppercase tracking-wide">{t('form.depth')}</label>
+            <select className={inputCls} value={form.depth} onChange={set('depth')}>
+              {DEPTHS.map((d) => <option key={d} value={d}>{t(`depth.${d}`)}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs text-gray-500 mb-1.5 uppercase tracking-wide">{t('form.profile')}</label>
+            <select className={inputCls} value={form.profile} onChange={set('profile')}>
+              {PROFILES.map((pr) => <option key={pr} value={pr}>{t(`profile.${pr}`)}</option>)}
+            </select>
+          </div>
+          <div className="md:col-span-2">
+            <label className="block text-xs text-gray-500 mb-1.5 uppercase tracking-wide">{t('form.scope')}</label>
+            <textarea rows="2" className={inputCls} value={form.scope} onChange={set('scope')} />
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-4 mt-4">
+          <label className="flex items-center gap-2 text-sm text-gray-400 cursor-pointer select-none">
+            <input type="checkbox" checked={form.use_ai} onChange={() => setForm((f) => ({ ...f, use_ai: !f.use_ai }))} className="accent-red-600 w-4 h-4" />
+            {t('form.useAI')}
+            {!aiAvailable && <span className="text-xs text-gray-600">(sin clave)</span>}
+          </label>
+          <button type="submit" disabled={busy || !form.name.trim() || !form.target.trim()}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-semibold transition-colors">
+            {busy ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
+            {busy ? t('plans.generating') : t('plans.generate')}
+          </button>
+        </div>
+      </form>
+
+      {loading ? (
+        <p className="text-gray-500 text-sm">{t('common.loading')}</p>
+      ) : plans.length === 0 ? (
+        <p className="text-gray-500 text-sm">{t('plans.empty')}</p>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {plans.map((p) => (
+            <div key={p.id} className="bg-gray-900/70 border border-gray-800 rounded-xl p-5">
+              <div className="flex items-start justify-between gap-3 mb-3">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="font-bold">{p.name}</h3>
+                    <StatusBadge status={p.status} lang={lang} />
+                  </div>
+                  <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+                    <Chip tone="red"><Target size={11} /> {p.target}</Chip>
+                    <Chip>{p.methodology}</Chip>
+                    <Chip>{t(`depth.${p.depth}`)}</Chip>
+                    <Chip tone={p.profile === 'stealth' ? 'green' : 'gray'}>
+                      {p.profile === 'stealth' ? t('profile.stealthShort') : t('profile.normal')}
+                    </Chip>
+                  </div>
+                </div>
+                <span className="text-xs text-gray-600">#{p.id}</span>
+              </div>
+              <p className="text-xs text-gray-500 mb-3 line-clamp-2">{p.summary}</p>
+              <ProgressBar passed={p.progress.passed} failed={p.progress.failed} total={p.progress.total} label={t('plans.progress')} />
+              <div className="flex items-center gap-3 mt-3 text-xs text-gray-500">
+                <span className="text-green-400">{t('plans.passed')}: {p.progress.passed}</span>
+                <span className="text-red-400">{t('plans.failed')}: {p.progress.failed}</span>
+                <span>{t('plans.pending')}: {p.progress.pending}</span>
+              </div>
+              <div className="flex items-center gap-2 mt-4">
+                <button onClick={() => navigate(`/plans/${p.id}`)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600/20 border border-red-600/40 text-red-300 text-xs font-semibold hover:bg-red-600/30">
+                  <FolderOpen size={13} /> {t('plans.open')}
+                </button>
+                <button onClick={() => reset(p.id)} disabled={p.status === 'running'} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gray-800 border border-gray-700 text-gray-400 text-xs hover:text-white disabled:opacity-40">
+                  <RotateCcw size={13} /> {t('plans.reset')}
+                </button>
+                <button onClick={() => remove(p.id)} disabled={p.status === 'running'} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gray-800 border border-gray-700 text-gray-400 text-xs hover:text-white disabled:opacity-40">
+                  <Trash2 size={13} /> {t('plans.delete')}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

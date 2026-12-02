@@ -1,0 +1,82 @@
+# RedTeam Plan
+
+App ligera **reciclada de [RedTeam Forge](https://github.com/RafaDiazRios/redteam-forge)** (mismo stack: FastAPI + React/Tailwind) que reduce la plataforma a lo esencial: **crear un plan de pruebas red team, generar sus artefactos y ejecutarlo todo sin fricción**.
+
+## Flujo
+
+1. **Plan** — introduces nombre, objetivo, alcance, metodología (PTES, OSSTMM, OWASP WSTG, Custom), profundidad (quick / standard / full) y **perfil** (Normal / **Sigiloso, low & slow**). La app diseña el plan por fases: Reconocimiento → Escaneo y Enumeración → Explotación (verificación) → Post-Explotación / Reporting.
+2. **Artefactos** — cada prueba que necesita tooling propio recibe un script Python (solo stdlib, sin dependencias) generado en `artifacts/plan_<id>/`: cabeceras HTTP, port scanner, banner grabbing, dir buster, análisis TLS/SSL, sondeo de errores SQL e informe final. Con clave de IA, los tipos desconocidos (o "Regenerar" en una prueba) se generan con Claude, con caída automática a plantilla.
+3. **Ejecución seamless** — un solo botón (`Ejecutar todo`) lanza todas las pruebas en orden, en segundo plano: la UI hace polling y muestra estado por prueba (pendiente / ejecutando / PASÓ / FALLÓ), duración, salida y resultados estructurados. Al terminar, `final_report` deja un **informe HTML** en `results/plan_<id>/informe.html` (visible desde el detalle del plan).
+
+Las pruebas son **pasivas / de bajo impacto** y van dirigidas al objetivo que introduzcas (comprueba que está dentro de tu alcance autorizado). No se instala nada ni se modifica el sistema.
+
+## Ejecutar / instalar
+
+### Windows (nativo o VM) — 3 pasos
+1. Descarga y descomprime el release (`redteam-plan-1.0.0-windows-kali.zip`), o clona este repo.
+2. Doble clic en **`install.bat`**: crea `.venv`, instala las dependencias y deja un acceso directo **"RedTeam Plan"** en tu escritorio. Solo necesita Python 3.9+ (sin Node: la interfaz ya viene compilada).
+3. Doble clic en **"RedTeam Plan"**: arranca todo (backend + interfaz, un solo proceso) en `http://127.0.0.1:8000` y abre tu navegador. Para parar: **`stop_desktop.bat`** (o cierra la ventana minimizada "RedTeam Plan").
+
+> Sin servicios, sin tareas programadas, sin cambios de registro ni de firewall: solo `python.exe` dentro de `.venv/` (borrable con un clic). Para abrirlo desde otro equipo: `--host 0.0.0.0` en `run_desktop.bat`.
+
+### Kali / Debian
+```bash
+bash install.sh      # .venv + dependencias + acceso directo (menú/escritorio)
+./run_desktop.sh     # en marcha: http://127.0.0.1:8000  |  ./stop_desktop.sh para parar
+```
+
+### Modo desarrollo (2 terminales, solo si vas a tocar la interfaz)
+```bash
+cd backend  && .venv/Scripts/python -m uvicorn main:app --port 8000   # (Kali: .venv/bin/python)
+cd frontend && npm start
+```
+
+Sin configuración adicional todo funciona en modo 100% local. Si exportas `ANTHROPIC_API_KEY`, el diseño del plan (y los artefactos de tipos desconocidos) se hace con Claude; si falla, hay caída automática a la biblioteca técnica integrada.
+
+## API
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| POST | `/api/plans/generate` | Genera plan + pruebas + artefactos |
+| GET | `/api/plans` · `/api/plans/{id}` | Lista / detalle con resultados |
+| POST | `/api/plans/{id}/run` | Ejecución secuencial en segundo plano |
+| POST | `/api/plans/{id}/reset` | Reinicia resultados |
+| DELETE | `/api/plans/{id}` | Borra plan, artefactos y resultados |
+| POST | `/api/tests/{id}/execute` | Ejecuta una prueba |
+| POST | `/api/tests/{id}/regenerate` | Regenera su artefacto (IA opcional) |
+| PUT | `/api/tests/{id}` | Edita comando/título (pasa a pendiente) |
+| GET | `/api/artifacts?plan_id=` · `/{id}` | Lista / código fuente |
+| GET | `/api/health` | Estado + disponibilidad de IA |
+| — | `/results/...` | Informes HTML (ficheros estáticos) |
+
+## Estructura
+
+```
+backend/  FastAPI: routers (plans, tests, artifacts) + servicios (planner, artifact, executor, claude)
+frontend/ React + Tailwind: Plans, PlanDetail, Artefacts (bilingüe ES/EN)
+```
+
+## Windows sin ser detectado (perfil "Sigiloso")
+
+Funciona igual de nativo en Windows (físico o VM) —solo requiere Python y Node— y el perfil **Sigiloso (low & slow)** está diseñado para objetivos con EDR/AV, SIEM, NIDS o SOC:
+
+| Contramedida | Por qué apenas se detecta |
+|---|---|
+| EDR / Antivirus | Solo se ejecutan binarios nativos y siempre presentes: `python.exe` y `curl.exe` (LOLBins). Sin servicios, sin tareas programadas, sin cambios de registro ni de firewall, **sin persistencia**: todo se ejecuta y desaparece. |
+| SIEM / NetFlow | Todo sale por **HTTPS**: resolución por **DoH (1.1.1.1 / 8.8.8.8)** —cero consultas visibles al resolvedor— y peticiones web con **User-Agent de Chrome**. En el tráfico solo se distingue navegación. |
+| NIDS / rate-limiting | Puerto-scanner **low & slow**: solo puertos comunes, 1 conexión cada 0,2-1,0 s, nunca en ráfaga; banners y rutas web en secuencial, no en paralelo. |
+| Correlación temporal (SOC) | **Jitter** de 2-6 s entre pruebas y pausas aleatorias entre conexiones: no hay patrón maquinal que agregar. |
+| Administradores | Sin privilegios: solo conexiones salientes (80/443/8080/8443...). Solo escribe en su propia carpeta (`artifacts/`, `results/`). |
+
+Cada resultado marca `"stealth": true` y el informe final indica el perfil usado. Sin clave de IA, además, el plan "stealth" no toca la red más de lo necesario: 5 pruebas, todas pasivas.
+
+## Limitaciones
+
+- Ejecución local: los comandos y artefactos corren en la máquina del backend (sin agente remoto ni SSH).
+- Nmap solo si está instalado; el plan sigue sin él.
+- Sin autenticación: pensado para uso en local.
+
+## Distribución
+
+- **Repo**: https://github.com/RafaDiazRios/redteam-plan — `git clone` + `install.bat` (Windows) o `bash install.sh` (Kali).
+- **Descargable**: release `v1.0.0` → `redteam-plan-1.0.0-windows-kali.zip` (también generado en `dist/`): incluye la interfaz ya compilada. Ni Node ni pasos extra: descomprimir, doble clic en `install.bat` (Windows) o `bash install.sh` (Kali), y a funcionar.
