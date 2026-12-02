@@ -7,6 +7,7 @@ App ligera **reciclada de [RedTeam Forge](https://github.com/RafaDiazRios/redtea
 1. **Plan** — introduces nombre, objetivo, alcance, metodología (PTES, OSSTMM, OWASP WSTG, Custom), profundidad (quick / standard / full) y **perfil** (Normal / **Sigiloso, low & slow**). La app diseña el plan por fases: Reconocimiento → Escaneo y Enumeración → Explotación (verificación) → Post-Explotación / Reporting.
 2. **Artefactos** — cada prueba que necesita tooling propio recibe un script Python (solo stdlib, sin dependencias) generado en `artifacts/plan_<id>/`: cabeceras HTTP, port scanner, banner grabbing, dir buster, análisis TLS/SSL, sondeo de errores SQL e informe final. Con clave de IA, los tipos desconocidos (o "Regenerar" en una prueba) se generan con Claude, con caída automática a plantilla.
 3. **Ejecución seamless** — un solo botón (`Ejecutar todo`) lanza todas las pruebas en orden, en segundo plano: la UI hace polling y muestra estado por prueba (pendiente / ejecutando / PASÓ / FALLÓ), duración, salida y resultados estructurados. Al terminar, `final_report` deja un **informe HTML** en `results/plan_<id>/informe.html` (visible desde el detalle del plan).
+4. **Resultados + Companion** — página *Resultados* con todo lo que encontraron los artefactos (salida, JSON, errores, hallazgos consolidados y exportación) y un **Companion** que analiza los resultados y hace estrategia contigo: *briefing* inicial (estado, hallazgos, prioridades) + chat. Sin clave funciona igual (**analista local determinista**); con `ANTHROPIC_API_KEY` responde Claude.
 
 Las pruebas son **pasivas / de bajo impacto** y van dirigidas al objetivo que introduzcas (comprueba que está dentro de tu alcance autorizado). No se instala nada ni se modifica el sistema.
 
@@ -46,13 +47,15 @@ Sin configuración adicional todo funciona en modo 100% local. Si exportas `ANTH
 | POST | `/api/tests/{id}/regenerate` | Regenera su artefacto (IA opcional) |
 | PUT | `/api/tests/{id}` | Edita comando/título (pasa a pendiente) |
 | GET | `/api/artifacts?plan_id=` · `/{id}` | Lista / código fuente |
+| GET | `/api/companion/briefing/{id}` · `/history/{id}` | Briefing y conversación del Companion |
+| POST | `/api/companion/chat` | Habla con el Companion sobre los resultados |
 | GET | `/api/health` | Estado + disponibilidad de IA |
 | — | `/results/...` | Informes HTML (ficheros estáticos) |
 
 ## Estructura
 
 ```
-backend/  FastAPI: routers (plans, tests, artifacts) + servicios (planner, artifact, executor, claude)
+backend/  FastAPI: routers (plans, tests, artifacts, companion) + servicios (planner, artifact, executor, claude, companion)
 frontend/ React + Tailwind: Plans, PlanDetail, Artefacts (bilingüe ES/EN)
 ```
 

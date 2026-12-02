@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 from app.config import settings
 from app.models.database import init_db
-from app.routers import plans, tests, artifacts
+from app.routers import companion, plans, tests, artifacts
 
 
 @asynccontextmanager
@@ -44,6 +44,7 @@ app.add_middleware(
 app.include_router(plans.router)
 app.include_router(tests.router)
 app.include_router(artifacts.router)
+app.include_router(companion.router)
 
 # Informes HTML y resultados (results/plan_<id>/informe.html)
 app.mount("/results", StaticFiles(directory=settings.RESULTS_DIR), name="results")
@@ -72,9 +73,9 @@ async def health():
 FRONTEND_BUILD = Path(__file__).resolve().parent.parent / "frontend" / "build"
 if (FRONTEND_BUILD / "index.html").exists():
     try:
-        if not (FRONTEND_BUILD / "404.html").exists():
-            (FRONTEND_BUILD / "404.html").write_text(
-                (FRONTEND_BUILD / "index.html").read_text(encoding="utf-8"), encoding="utf-8")
+        # siempre re-escrito: si recompilas la UI, el 404.html queda sincronizado
+        (FRONTEND_BUILD / "404.html").write_text(
+            (FRONTEND_BUILD / "index.html").read_text(encoding="utf-8"), encoding="utf-8")
         app.mount("/", StaticFiles(directory=FRONTEND_BUILD, html=True), name="spa")
         logger.info("[OK] UI incluida: http://127.0.0.1:%s", settings.API_PORT)
     except OSError as exc:

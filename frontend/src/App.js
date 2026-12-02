@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom';
 import {
-  Boxes, ChevronRight, ClipboardList, Globe, Menu, Shield, X, Zap, AlertTriangle,
+  BarChart3, Boxes, ChevronRight, ClipboardList, Globe, Menu, Shield, X, Zap, AlertTriangle,
 } from 'lucide-react';
 import { AppContext, API_BASE } from './context';
 import { useTranslation } from './i18n/translations';
 import Plans from './pages/Plans';
 import PlanDetail from './pages/PlanDetail';
 import Artefacts from './pages/Artifacts';
+import Results from './pages/Results';
 
 function Sidebar({ isOpen, onClose, lang }) {
   const { t } = useTranslation(lang);
@@ -15,6 +16,7 @@ function Sidebar({ isOpen, onClose, lang }) {
   const navItems = [
     { path: '/', icon: ClipboardList, label: t('nav.plans') },
     { path: '/artifacts', icon: Boxes, label: t('nav.artifacts') },
+    { path: '/results', icon: BarChart3, label: t('nav.results') },
   ];
 
   return (
@@ -105,6 +107,7 @@ function App() {
                 <Route path="/" element={<Plans />} />
                 <Route path="/plans/:id" element={<PlanDetail />} />
                 <Route path="/artifacts" element={<Artefacts />} />
+                <Route path="/results" element={<Results />} />
               </Routes>
             </div>
           </main>

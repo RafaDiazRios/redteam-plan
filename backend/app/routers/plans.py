@@ -9,7 +9,7 @@ import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
 
 from app.config import settings
-from app.models.database import Artifact, Plan, TestItem, get_db
+from app.models.database import Artifact, CompanionMsg, Plan, TestItem, get_db
 from app.serializers import plan_out, test_out, art_out
 from app.services.artifact_service import create_artifact
 from app.services.executor_service import run_plan
@@ -154,6 +154,7 @@ async def delete_plan(plan_id: int, db: AsyncSession = Depends(get_db)):
         raise HTTPException(status_code=409, detail="El plan se esta ejecutando")
     for d in (settings.ARTIFACTS_DIR / f"plan_{plan_id}", settings.RESULTS_DIR / f"plan_{plan_id}"):
         shutil.rmtree(d, ignore_errors=True)
+    await db.execute(sql_delete(CompanionMsg).where(CompanionMsg.plan_id == plan_id))
     await db.execute(sql_delete(TestItem).where(TestItem.plan_id == plan_id))
     await db.execute(sql_delete(Artifact).where(Artifact.plan_id == plan_id))
     await db.execute(sql_delete(Plan).where(Plan.id == plan_id))

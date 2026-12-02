@@ -70,6 +70,15 @@ class Artifact(Base):
     plan = relationship("Plan", back_populates="artifacts")
 
 
+class CompanionMsg(Base):
+    __tablename__ = "companion_messages"
+    id = Column(Integer, primary_key=True, index=True)
+    plan_id = Column(Integer, ForeignKey("plans.id"), nullable=False)
+    role = Column(String(20), nullable=False)  # user | assistant
+    content = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 def _migrate_sqlite(sync_conn):
     """Migración ligera: añade columnas nuevas a BDs creadas con versiones anteriores."""
     from sqlalchemy import text

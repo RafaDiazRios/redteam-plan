@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  ArrowLeft, ChevronDown, ChevronUp, FileText, Loader2, Pencil, Play, RotateCcw, Sparkles, Target,
+  ArrowLeft, BarChart3, ChevronDown, ChevronUp, FileText, Loader2, Pencil, Play, RotateCcw, Sparkles, Target,
 } from 'lucide-react';
 import { useApp } from '../context';
 import { useTranslation } from '../i18n/translations';
@@ -237,6 +237,12 @@ function PlanDetail() {
             )}
           </div>
           <div className="flex items-center gap-2">
+            {tests.some((x) => x.status === 'pass' || x.status === 'fail') && (
+              <Link to={`/results?plan=${plan.id}`}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-gray-800 border border-gray-700 text-xs text-gray-300 hover:text-white">
+                <BarChart3 size={13} /> {t('nav.results')}
+              </Link>
+            )}
             {reportTest && (
               <a href={`${apiBase}/results/plan_${plan.id}/informe.html`} target="_blank" rel="noreferrer"
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-gray-800 border border-gray-700 text-xs text-gray-300 hover:text-white">
