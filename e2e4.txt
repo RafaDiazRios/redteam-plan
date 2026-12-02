@@ -1,5 +1,0 @@
-HEALTH: True
-CHAT: {"detail":[{"type":"json_invalid","loc":["body",1],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting property name enclosed in double quotes"}}]}
-SPA-HAS-ROOT-DIV: True
-HISTORY: 1 mensajes
-PORT-STOP: 0
