@@ -19,8 +19,10 @@ function PlanDetail() {
   const [error, setError] = useState('');
   const [expanded, setExpanded] = useState(null);
   const [busyTest, setBusyTest] = useState(null);
+  const [busyAction, setBusyAction] = useState(null); // 'run' | 'regen'
   const [busyPlan, setBusyPlan] = useState(false);
   const [aiAvailable, setAiAvailable] = useState(false);
+  const [notice, setNotice] = useState(null); // { text, planId } — aviso verde de éxito
 
   // --- consola en vivo (split-screen) ---
   const [streamTest, setStreamTest] = useState(null); // prueba mostrada en la consola
@@ -102,8 +104,17 @@ function PlanDetail() {
 
   const closeConsole = () => { streamIdRef.current = null; setStreamTest(null); setStreamOut(''); };
 
+  // aviso verde: se auto-oculta a los 8 s
+  useEffect(() => {
+    if (!notice) return undefined;
+    const to = setTimeout(() => setNotice(null), 8000);
+    return () => clearTimeout(to);
+  }, [notice]);
+
   const runOne = async (test) => {
     setBusyTest(test.id);
+    setBusyAction('run');
+    setNotice(null);
     setError('');
     // optimista: marca la prueba como en ejecución para que el polling y la consola arranquen ya
     setData((prev) => (prev
@@ -119,11 +130,13 @@ function PlanDetail() {
       setError(err.message || t('common.apiError'));
     } finally {
       setBusyTest(null);
+      setBusyAction(null);
     }
   };
 
   const runAll = async () => {
     setBusyPlan(true);
+    setNotice(null);
     setError('');
     try {
       const res = await fetch(`${apiBase}/api/plans/${id}/run`, { method: 'POST' });
@@ -140,6 +153,7 @@ function PlanDetail() {
   const resetPlan = async () => {
     setBusyPlan(true);
     setError('');
+    setNotice(null);
     closeConsole();
     try {
       const res = await fetch(`${apiBase}/api/plans/${id}/reset`, { method: 'POST' });
@@ -174,6 +188,8 @@ function PlanDetail() {
   const regenerate = async (test) => {
     if (!test.artifact_type) return;
     setBusyTest(test.id);
+    setBusyAction('regen');
+    setNotice(null);
     setError('');
     try {
       const useAi = aiAvailable ? window.confirm(`${t('art.ai')}? (Cancelar = ${t('art.template')})`) : false;
@@ -184,11 +200,16 @@ function PlanDetail() {
       });
       const out = await res.json();
       if (!res.ok) throw new Error(out.detail || t('common.error'));
+      setNotice({
+        text: `${test.title}: ${t('plan.regenOk')} · ${out.generator === 'claude' ? t('art.ai') : t('art.template')}`,
+        planId: data.plan.id,
+      });
       loadData();
     } catch (err) {
       setError(err.message || t('common.apiError'));
     } finally {
       setBusyTest(null);
+      setBusyAction(null);
     }
   };
 
@@ -221,11 +242,14 @@ function PlanDetail() {
           <StatusBadge status={test.status} lang={lang} />
           <button onClick={() => runOne(test)} disabled={running || busyTest === test.id} title={t('plan.run')}
             className="p-2 rounded-lg bg-gray-800 hover:bg-gray-700 disabled:opacity-40">
-            {busyTest === test.id ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+            {busyTest === test.id && busyAction === 'run' ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
           </button>
           {test.artifact_type && (
-            <button onClick={() => regenerate(test)} disabled={running || busyTest === test.id} title={t('plan.regenerate')}
-              className="p-2 rounded-lg bg-gray-800 hover:bg-gray-700 disabled:opacity-40"><Sparkles size={14} /></button>
+            <button onClick={() => regenerate(test)} disabled={running || busyTest === test.id}
+              title={aiAvailable ? t('plan.regenerate') : t('plan.regenerateLocal')}
+              className="p-2 rounded-lg bg-gray-800 hover:bg-gray-700 disabled:opacity-40">
+              {busyTest === test.id && busyAction === 'regen' ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+            </button>
           )}
           {(test.output || test.error || test.results_json) && (
             <button onClick={() => setExpanded(expanded === test.id ? null : test.id)}
@@ -275,6 +299,18 @@ function PlanDetail() {
         <ArrowLeft size={15} /> {t('plan.back')}
       </button>
       <ErrorNote message={error} />
+      {notice && (
+        <div className="mb-4 flex items-center gap-2 rounded-lg border border-green-600/40 bg-green-600/10 px-4 py-2.5 text-xs text-green-300">
+          <Sparkles size={13} className="shrink-0" />
+          <span className="flex-1">{notice.text}</span>
+          <Link to={`/artifacts?plan=${notice.planId}`} className="underline hover:text-white shrink-0">
+            {t('plan.regenView')}
+          </Link>
+          <button onClick={() => setNotice(null)} className="text-green-500/60 hover:text-white shrink-0">
+            <X size={13} />
+          </button>
+        </div>
+      )}
 
       <div className="bg-gray-900/70 border border-gray-800 rounded-xl p-5 mb-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
