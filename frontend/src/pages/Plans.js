@@ -104,18 +104,27 @@ export default function Plans() {
             <select className={inputCls} value={form.methodology} onChange={set('methodology')}>
               {METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
+            {form.methodology === 'PTES' && <p className="text-[10px] text-gray-600 mt-1.5">Estándar de facto para pentests: red, web, social, AD. Siete fases. Default de la app.</p>}
+            {form.methodology === 'OSSTMM' && <p className="text-[10px] text-gray-600 mt-1.5">Métricas operacionales de seguridad: canales humano, físico, wireless, telecom, redes de datos. Más cuantitativo.</p>}
+            {form.methodology === 'OWASP WSTG' && <p className="text-[10px] text-gray-600 mt-1.5">Foco en aplicaciones web: autenticación, sesiones, inyecciones, APIs, criptografía. Ideal para webapps.</p>}
+            {form.methodology === 'Custom' && <p className="text-[10px] text-gray-600 mt-1.5">Sin marco fijo: la IA o tú diseñas un enfoque a medida del objetivo (IoT, OT, móvil, legacy...).</p>}
           </div>
           <div>
             <label className="block text-xs text-gray-500 mb-1.5 uppercase tracking-wide">{t('form.depth')}</label>
             <select className={inputCls} value={form.depth} onChange={set('depth')}>
               {DEPTHS.map((d) => <option key={d} value={d}>{t(`depth.${d}`)}</option>)}
             </select>
+            {form.depth === 'quick' && <p className="text-[10px] text-gray-600 mt-1.5">Pruebas esenciales: DoH/headers/port-scan/TLS/informe. Rápido (1-2 min).</p>}
+            {form.depth === 'standard' && <p className="text-[10px] text-gray-600 mt-1.5">Añade banners, rutas web, SQLi, Windows-AD (rol DC + NTLM) y motor RAPTOR. ~2-4 min.</p>}
+            {form.depth === 'full' && <p className="text-[10px] text-gray-600 mt-1.5">Añade Kerberos AS-REQ, shares SMB, traceroute y Nmap (si está instalado). ~3-6 min.</p>}
           </div>
           <div>
             <label className="block text-xs text-gray-500 mb-1.5 uppercase tracking-wide">{t('form.profile')}</label>
             <select className={inputCls} value={form.profile} onChange={set('profile')}>
               {PROFILES.map((pr) => <option key={pr} value={pr}>{t(`profile.${pr}`)}</option>)}
             </select>
+            {form.profile === 'normal' && <p className="text-[10px] text-gray-600 mt-1.5">Conexiones estándar, sin límites de velocidad. Para laboratorios controlados.</p>}
+            {form.profile === 'stealth' && <p className="text-[10px] text-green-400/60 mt-1.5">Low & slow: DoH, 1 conexión cada 0,2-1 s, jitter, UA de Chrome. Para objetivos con EDR/SIEM/IDS.</p>}
           </div>
           <div className="md:col-span-2">
             <label className="block text-xs text-gray-500 mb-1.5 uppercase tracking-wide">{t('form.scope')}</label>
