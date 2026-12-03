@@ -13,6 +13,14 @@ from fastapi.staticfiles import StaticFiles
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
 
+# Variables de entorno desde <repo>/.env (AI_BASE_URL/AI_API_KEY/AI_MODEL...).
+# Debe cargarse ANTES de importar config/servicios, que leen os.environ.
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+except ImportError:
+    pass  # python-dotenv no instalado: se usan solo variables de entorno reales
+
 from app.config import settings
 from app.models.database import init_db
 from app.routers import companion, plans, tests, artifacts
