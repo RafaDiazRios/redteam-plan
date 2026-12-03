@@ -23,6 +23,8 @@ class Plan(Base):
     depth = Column(String(50), default="standard")  # quick | standard | full
     profile = Column(String(50), default="normal")  # normal | stealth
     status = Column(String(50), default="draft")    # draft | running | completed
+    objective = Column(Text)                        # objetivo de testeo (perfil "objective")
+    roe = Column(JSON)                              # reglas de enfrentamiento del perfil "objective"
     summary = Column(Text)
     phases = Column(JSON)  # [{order, name}]
     notes = Column(Text)
@@ -83,8 +85,17 @@ def _migrate_sqlite(sync_conn):
     """Migración ligera: añade columnas nuevas a BDs creadas con versiones anteriores."""
     from sqlalchemy import text
     cols = [row[1] for row in sync_conn.execute(text("PRAGMA table_info(plans)")).fetchall()]
-    if cols and "profile" not in cols:
-        sync_conn.execute(text("ALTER TABLE plans ADD COLUMN profile VARCHAR(50) DEFAULT 'normal'"))
+    if not cols:
+        return
+    to_add = []
+    if "profile" not in cols:
+        to_add.append("ALTER TABLE plans ADD COLUMN profile VARCHAR(50) DEFAULT 'normal'")
+    if "objective" not in cols:
+        to_add.append("ALTER TABLE plans ADD COLUMN objective TEXT")
+    if "roe" not in cols:
+        to_add.append("ALTER TABLE plans ADD COLUMN roe JSON")
+    for stmt in to_add:
+        sync_conn.execute(text(stmt))
 
 
 async def init_db():

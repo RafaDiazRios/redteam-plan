@@ -15,6 +15,8 @@ def plan_out(p, stats: Optional[dict] = None, include_phases: bool = False):
         "methodology": p.methodology,
         "depth": p.depth,
         "profile": (getattr(p, "profile", None) or "normal"),
+        "objective": (getattr(p, "objective", None) or ""),
+        "roe": getattr(p, "roe", None),
         "status": p.status,
         "summary": (p.summary or "")[:300],
         "created_at": p.created_at.isoformat() if p.created_at else None,

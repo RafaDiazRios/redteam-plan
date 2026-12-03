@@ -1,14 +1,24 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  ArrowLeft, BarChart3, Bot, ChevronDown, ChevronUp, FileText, Loader2, Pencil, Play, RotateCcw, Sparkles, Target,
-  Terminal, X, Wrench,
+  ArrowLeft, BarChart3, Bot, ChevronDown, ChevronUp, Crosshair, FileText, Loader2, Pencil, Play,
+  RotateCcw, Sparkles, Square, Target, Terminal, X, Wrench,
 } from 'lucide-react';
 import { useApp } from '../context';
 import { useTranslation } from '../i18n/translations';
 import { Chip, ErrorNote, ProgressBar, StatusBadge } from '../components';
 
 const fmtDur = (ms) => (ms == null ? '' : (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`));
+
+const objDecColor = (d) => {
+  const s = d || '';
+  if (s.includes('out_of_scope')) return 'text-red-400 font-bold';
+  if (s.includes('deneg') || s.includes('deny') || s.includes('reject')) return 'text-amber-400';
+  if (s.includes('objective_reached')) return 'text-green-400 font-bold';
+  if (s === 'approve_tier') return 'text-purple-300';
+  if (s === 'approve' || s === 'auto') return 'text-green-300';
+  return 'text-gray-400';
+};
 
 function PlanDetail() {
   const { lang, apiBase } = useApp();
@@ -28,6 +38,14 @@ function PlanDetail() {
   // --- autopilot IA ---
   const [apProg, setApProg] = useState(null); // { planId, data }
   const apActive = !!(apProg && (!apProg.data || apProg.data.status === 'running'));
+
+  // --- modo objetivo (IA al mando, dentro del RoE) ---
+  const [obj, setObj] = useState(null);      // { data, pending, objective, roe }
+  const [objBusy, setObjBusy] = useState(false);
+  const [objAudit, setObjAudit] = useState(null); // null = oculto; [] | [...] visible
+  const [nowMs, setNowMs] = useState(Date.now());
+  const objActive = !!(obj && obj.data && obj.data.status === 'running');
+  const objPending = obj ? obj.pending : null;
 
   // --- auto-reparación con IA ---
   const [fixOffer, setFixOffer] = useState(null); // prueba fallida a la que ofrecer IA
@@ -172,6 +190,87 @@ function PlanDetail() {
     const iv = setInterval(tick, 2000);
     return () => { cancelled = true; clearInterval(iv); };
   }, [apKey, apiBase]);
+
+  // --- lógica del modo objetivo ---
+  const isObjective = data ? data.plan.profile === 'objective' : false;
+
+  const loadObj = useCallback(async () => {
+    try {
+      const res = await fetch(`${apiBase}/api/plans/${id}/objective?t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const j = await res.json();
+      setObj((prev) => {
+        const wasRunning = !!(prev && prev.data && prev.data.status === 'running');
+        if (wasRunning && j.status && j.status.status !== 'running') loadData();
+        return { data: j.status, pending: j.pending || null, objective: j.objective, roe: j.roe };
+      });
+    } catch (err) { /* reintenta en el siguiente tick */ }
+  }, [apiBase, id, loadData]);
+
+  useEffect(() => {
+    setObj(null);
+    setObjAudit(null);
+    if (isObjective) loadObj();
+  }, [id, isObjective, loadObj]);
+
+  const objPollOn = isObjective && (!obj || objActive || !!objPending);
+  useEffect(() => {
+    if (!objPollOn) return undefined;
+    const iv = setInterval(loadObj, objPending ? 1000 : 2000);
+    return () => clearInterval(iv);
+  }, [objPollOn, objPending, loadObj]);
+
+  // reloj para la cuenta atrás de la aprobación pendiente
+  useEffect(() => {
+    if (!objPending) return undefined;
+    const iv = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(iv);
+  }, [objPending]);
+
+  const startObjective = async () => {
+    setObjBusy(true);
+    setError('');
+    setNotice(null);
+    try {
+      const res = await fetch(`${apiBase}/api/plans/${id}/objective`, { method: 'POST' });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.detail || t('common.error'));
+      setObj({ data: null, pending: null });
+      loadData();
+    } catch (err) {
+      setError(err.message || t('common.apiError'));
+    } finally {
+      setObjBusy(false);
+    }
+  };
+
+  const stopObjective = async () => {
+    try {
+      await fetch(`${apiBase}/api/plans/${id}/objective/stop`, { method: 'POST' });
+    } catch (err) { /* mejor esfuerzo */ }
+    loadObj();
+  };
+
+  const answerObj = async (decision) => {
+    try {
+      await fetch(`${apiBase}/api/plans/${id}/objective/approval`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision }),
+      });
+    } catch (err) { /* el polling lo refresca */ }
+    loadObj();
+  };
+
+  const toggleObjAudit = async () => {
+    if (objAudit) { setObjAudit(null); return; }
+    try {
+      const res = await fetch(`${apiBase}/api/plans/${id}/objective/audit?t=${Date.now()}`,
+        { cache: 'no-store' });
+      const j = await res.json();
+      setObjAudit(j.entries || []);
+    } catch (err) { setObjAudit([]); }
+  };
 
   // detecta pruebas que acaban de fallar y ofrece la reparación con IA
   useEffect(() => {
@@ -421,6 +520,61 @@ function PlanDetail() {
         <ArrowLeft size={15} /> {t('plan.back')}
       </button>
       <ErrorNote message={error} />
+
+      {/* peticion de aprobacion de la IA (fija, centrada arriba) */}
+      {objPending && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[min(720px,94vw)] rounded-xl border-2 border-red-500/70 bg-gray-950/95 shadow-2xl p-4">
+          <div className="flex items-center gap-2 mb-2">
+            <Crosshair size={16} className="text-red-400 shrink-0 animate-pulse" />
+            <span className="text-sm font-bold text-red-300 flex-1">{t('plan.objAskTitle')}</span>
+            <span className="text-[11px] text-gray-500 font-mono shrink-0">
+              {Math.max(0, Math.ceil(((objPending.expires_at_epoch || 0) * 1000 - nowMs) / 1000))}s · {t('plan.objExpires')}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap mb-2">
+            <Chip tone={objPending.tier >= 3 ? 'red' : objPending.tier === 2 ? 'amber' : 'purple'}>
+              {objPending.tier_label}
+            </Chip>
+            <Chip tone="red"><Target size={11} /> {objPending.target}</Chip>
+            <Chip>{t('plan.objImpact')}: {objPending.impact}</Chip>
+            {(objPending.tactic || objPending.technique) && (
+              <Chip>{[objPending.tactic, objPending.technique].filter(Boolean).join(' ')}</Chip>
+            )}
+          </div>
+          {objPending.command && (
+            <code className="block text-xs text-green-300 bg-black/60 rounded-lg px-3 py-2 mb-2 whitespace-pre-wrap break-all">
+              {objPending.command}
+            </code>
+          )}
+          {objPending.thought && (
+            <p className="text-xs text-gray-300 mb-1">
+              <span className="text-gray-500">{t('plan.objWhy')}: </span>{objPending.thought}
+            </p>
+          )}
+          {objPending.stealth_note && (
+            <p className="text-xs text-green-400/70 mb-2">
+              <span className="text-gray-500">{t('plan.objStealth')}: </span>{objPending.stealth_note}
+            </p>
+          )}
+          <div className="flex items-center gap-2 mt-3">
+            <button onClick={() => answerObj('approve')}
+              className="px-4 py-2 rounded-lg bg-green-600 hover:bg-green-500 text-white text-xs font-bold">
+              {t('plan.objApprove')}
+            </button>
+            {objPending.tier <= 3 && (
+              <button onClick={() => answerObj('approve_tier')}
+                className="px-3 py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold">
+                {t('plan.objApproveTier')}
+              </button>
+            )}
+            <button onClick={() => answerObj('deny')}
+              className="px-4 py-2 rounded-lg bg-gray-800 border border-red-500/50 text-red-300 hover:bg-gray-700 text-xs font-semibold">
+              {t('plan.objDeny')}
+            </button>
+          </div>
+        </div>
+      )}
+
       {notice && (
         <div className="mb-4 flex items-center gap-2 rounded-lg border border-green-600/40 bg-green-600/10 px-4 py-2.5 text-xs text-green-300">
           <Sparkles size={13} className="shrink-0" />
@@ -442,8 +596,9 @@ function PlanDetail() {
               <StatusBadge status={plan.status} lang={lang} />
               <Chip>{plan.methodology}</Chip>
               <Chip>{t(`depth.${plan.depth}`)}</Chip>
-              <Chip tone={plan.profile === 'stealth' ? 'green' : 'gray'}>
-                {plan.profile === 'stealth' ? t('profile.stealthShort') : t('profile.normal')}
+              <Chip tone={plan.profile === 'objective' ? 'purple' : plan.profile === 'stealth' ? 'green' : 'gray'}>
+                {plan.profile === 'objective' ? t('profile.objectiveShort')
+                  : plan.profile === 'stealth' ? t('profile.stealthShort') : t('profile.normal')}
               </Chip>
             </div>
             <div className="flex items-center gap-2 mt-2 flex-wrap">
@@ -453,6 +608,25 @@ function PlanDetail() {
             <p className="text-xs text-gray-500 mt-2 max-w-3xl">{plan.summary}</p>
             {plan.profile === 'stealth' && (
               <p className="text-[11px] text-green-400/70 mt-1.5 max-w-3xl">{t('plan.stealthNote')}</p>
+            )}
+            {plan.profile === 'objective' && (
+              <p className="text-[11px] text-purple-300/70 mt-1.5 max-w-3xl">{t('plan.objectiveNote')}</p>
+            )}
+            {plan.profile === 'objective' && (
+              <div className="mt-2 rounded-lg border border-purple-500/30 bg-purple-500/5 px-3 py-2 max-w-3xl">
+                <p className="text-xs text-purple-200">
+                  <span className="text-[10px] uppercase tracking-wide text-purple-400/70">objetivo · </span>
+                  {plan.objective || '—'}
+                </p>
+                {plan.roe && (
+                  <p className="text-[10px] text-gray-500 mt-1">
+                    RoE: {((plan.roe.scope_hosts) || []).join(', ') || '—'}
+                    {' · '}tiers auto: {[0, 1, 2, 3].filter((i) => plan.roe.tiers_auto && plan.roe.tiers_auto[String(i)]).join('/') || 'ninguno'}
+                    {plan.roe.tier4_allowed ? ' · nivel 4 permitido (pregunta)' : ''}
+                    {plan.roe.stealth && plan.roe.stealth.conn_per_min ? ` · ${plan.roe.stealth.conn_per_min}/min` : ''}
+                  </p>
+                )}
+              </div>
             )}
           </div>
           <div className="flex items-center gap-2">
@@ -478,6 +652,18 @@ function PlanDetail() {
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-gray-800 border border-gray-700 text-xs text-gray-400 hover:text-white disabled:opacity-40">
               <RotateCcw size={13} /> {t('plans.reset')}
             </button>
+            {plan.profile === 'objective' && (
+              <button onClick={objActive ? stopObjective : startObjective}
+                disabled={objBusy || (!objActive && (running || busyPlan || !aiAvailable))}
+                title={aiAvailable ? `${t('plan.objTip')}${aiModel ? ` · ${aiModel}` : ''}` : t('plan.fixNoAI')}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg disabled:opacity-50 text-xs font-semibold ${objActive
+                  ? 'bg-red-700 hover:bg-red-600 text-white'
+                  : 'bg-rose-600 hover:bg-rose-500 text-white'}`}>
+                {objBusy ? <Loader2 size={14} className="animate-spin" />
+                  : objActive ? <Square size={12} className="fill-current" /> : <Crosshair size={14} />}
+                {objActive ? t('plan.objStop') : t('plan.obj')}
+              </button>
+            )}
             <button onClick={startAutopilot} disabled={running || busyPlan || apActive || !aiAvailable}
               title={aiAvailable ? `${t('plan.autopilotTip')}${aiModel ? ` · ${aiModel}` : ''}` : t('plan.fixNoAI')}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-xs font-semibold">
@@ -560,6 +746,113 @@ function PlanDetail() {
                 style={{ width: `${apProg.data.total ? Math.round(100 * apProg.data.done / apProg.data.total) : 0}%` }} />
             </div>
           )}
+        </div>
+      )}
+
+      {/* progreso del modo objetivo (IA al mando) */}
+      {isObjective && obj && (
+        <div className={`mb-6 rounded-xl border p-4 ${obj.data && obj.data.status === 'halted'
+          ? 'border-red-500/60 bg-red-500/10'
+          : obj.data && obj.data.achieved
+            ? 'border-green-500/50 bg-green-500/10'
+            : 'border-rose-500/40 bg-rose-500/10'}`}>
+          <div className="flex items-center gap-2">
+            <Crosshair size={15} className="text-rose-300 shrink-0" />
+            <span className="text-sm font-semibold text-rose-200 flex-1">
+              {t('plan.obj')}{aiModel ? ` · ${aiModel}` : ''}
+            </span>
+            {objActive && (
+              <button onClick={stopObjective} title={t('plan.objStopTip')}
+                className="text-rose-200 text-xs px-2 py-1 rounded border border-rose-500/50 bg-rose-600/30 hover:bg-rose-600/50 inline-flex items-center gap-1.5">
+                <Square size={10} className="fill-current" /> {t('plan.objStop')}
+              </button>
+            )}
+            {objActive
+              ? <Loader2 size={14} className="animate-spin text-rose-300" />
+              : (
+                <button onClick={() => setObj(null)} className="text-gray-400 hover:text-white">
+                  <X size={14} />
+                </button>
+              )}
+          </div>
+          <div className="mt-2 text-xs text-rose-100/80 space-y-1.5">
+            {!obj.data && <p>{t('plan.objStarting')}</p>}
+            {obj.data && (
+              <>
+                <p>
+                  {t('plan.objIteration')} {obj.data.iteration}/{obj.data.max_actions}
+                  {obj.data.stage === 'thinking' && ` · ${t('plan.objThinking')}`}
+                  {obj.data.stage === 'budget_wait' && (` · ${t('plan.objBudgetWait')}`
+                    + (obj.data.current && obj.data.current.wait_seconds ? ` (~${Math.ceil(obj.data.current.wait_seconds)}s)` : ''))}
+                  {obj.data.stage === 'awaiting_approval' && ' · ⏳ esperando tu aprobación…'}
+                </p>
+                {obj.data.current && obj.data.current.command && (
+                  <code className="block text-[11px] text-green-300/80 bg-black/50 rounded px-2 py-1 break-all">
+                    {obj.data.current.command}
+                  </code>
+                )}
+                {obj.data.current && obj.data.current.thought && (
+                  <p className="text-gray-400 italic">{obj.data.current.thought}</p>
+                )}
+                <p className="text-[11px] text-gray-500">
+                  {t('plan.tests')}: {obj.data.actions_executed} · {t('plan.objApprovals')}: {obj.data.approvals_granted}
+                  {' · '}{t('plan.objDenied')}: {obj.data.denied}
+                  {obj.data.budget && ` · cadencia: ${obj.data.budget.used_last_min}/${obj.data.budget.conn_per_min}/min`}
+                </p>
+              </>
+            )}
+            {obj.data && obj.data.status === 'done' && (
+              <div className="rounded-lg border border-green-500/40 bg-green-500/10 p-2.5">
+                <p className="font-bold text-green-300">✓ {t('plan.objAchieved')}</p>
+                {obj.data.evidence && (
+                  <p className="text-[11px] text-green-200/80 mt-1 whitespace-pre-wrap break-all">
+                    {t('plan.objEvidence')}: {obj.data.evidence}
+                  </p>
+                )}
+              </div>
+            )}
+            {obj.data && obj.data.status === 'halted' && (
+              <div className="rounded-lg border border-red-500/50 bg-red-500/10 p-2.5">
+                <p className="font-bold text-red-300">⛔ {t('plan.objHalted')}</p>
+                <p className="text-[11px] text-red-200/80 mt-0.5">{obj.data.reason}</p>
+              </div>
+            )}
+            {obj.data && (obj.data.status === 'stopped' || obj.data.status === 'error') && (
+              <p className={`font-semibold ${obj.data.status === 'error' ? 'text-red-300' : 'text-amber-300'}`}>
+                {obj.data.message || t('plan.objStopped')}
+              </p>
+            )}
+            <button onClick={toggleObjAudit} className="text-[11px] text-rose-300/80 underline hover:text-white">
+              {objAudit ? t('plan.objAuditHide') : t('plan.objAudit')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* hilo de auditoria del objetivo */}
+      {objAudit && (
+        <div className="mb-6 rounded-xl border border-gray-700 bg-gray-900/80 p-4">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-semibold text-gray-300 uppercase tracking-wide">{t('plan.objAudit')}</span>
+            <button onClick={() => setObjAudit(null)} className="text-gray-500 hover:text-white"><X size={13} /></button>
+          </div>
+          {objAudit.length === 0 && <p className="text-xs text-gray-600">—</p>}
+          <div className="max-h-96 overflow-y-auto space-y-1.5">
+            {objAudit.slice().reverse().map((a, i) => (
+              <div key={i} className="text-[11px] font-mono bg-black/40 rounded p-2 border border-gray-800">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-gray-600">{(a.ts || '').slice(11, 19)}</span>
+                  <span className={objDecColor(a.decision)}>{a.decision}</span>
+                  {a.tier != null && <span className="text-gray-600">T{a.tier}</span>}
+                  {a.tactic && <span className="text-gray-600">{[a.tactic, a.technique].filter(Boolean).join(' ')}</span>}
+                  {a.status && <span className={a.status === 'pass' ? 'text-green-500' : 'text-red-400/80'}>{a.status}</span>}
+                </div>
+                {a.command && <div className="text-green-300/60 truncate mt-0.5">{a.command}</div>}
+                {a.note && <div className="text-gray-600 mt-0.5 whitespace-pre-wrap">{a.note}</div>}
+                {a.evidence && <div className="text-green-300/80 mt-0.5 whitespace-pre-wrap">“{a.evidence}”</div>}
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

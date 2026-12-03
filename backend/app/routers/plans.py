@@ -15,6 +15,7 @@ from app.services.artifact_service import create_artifact
 from app.services.executor_service import run_plan
 from app.services.planner_service import generate_plan
 from app.services import autopilot_service
+from app.services import objective_service
 from app.services.claude_service import get_claude_service
 
 router = APIRouter(prefix="/api/plans", tags=["plans"])
@@ -28,6 +29,17 @@ class PlanGenerateRequest(BaseModel):
     depth: str = Field("standard", max_length=20)
     profile: str = Field("stealth", max_length=20)
     use_ai: bool = False
+    objective: Optional[str] = None          # perfil "objective": objetivo de testeo
+    roe: Optional[dict] = None               # perfil "objective": reglas de enfrentamiento
+
+
+class ApprovalRequest(BaseModel):
+    decision: str = Field(..., max_length=20)  # approve | approve_tier | deny
+
+
+class ObjectiveUpdate(BaseModel):
+    objective: Optional[str] = None
+    roe: Optional[dict] = None
 
 
 def _clean_target(target: str) -> str:
@@ -43,9 +55,23 @@ async def generate(req: PlanGenerateRequest, db: AsyncSession = Depends(get_db))
     """Genera un plan completo: fases, pruebas y los artefactos de cada prueba."""
     if req.depth not in ("quick", "standard", "full"):
         raise HTTPException(status_code=422, detail="depth debe ser quick | standard | full")
-    if req.profile not in ("normal", "stealth"):
-        raise HTTPException(status_code=422, detail="profile debe ser normal | stealth")
+    if req.profile not in ("normal", "stealth", "objective"):
+        raise HTTPException(status_code=422, detail="profile debe ser normal | stealth | objective")
     target = _clean_target(req.target)
+    objective = (req.objective or "").strip()
+    roe_saved = None
+    if req.profile == "objective":
+        if not objective:
+            raise HTTPException(status_code=422, detail="el perfil objetivo necesita un objetivo de testeo")
+        if not get_claude_service().available():
+            raise HTTPException(status_code=400,
+                                detail="el perfil objetivo necesita IA: define AI_BASE_URL + AI_API_KEY + AI_MODEL "
+                                       "(inference endpoint) o ANTHROPIC_API_KEY, y reinicia la app")
+        roe = objective_service.normalize_roe(req.roe)
+        if not roe["scope_hosts"]:
+            # defecto: el target del plan; el alcance se puede editar despues
+            roe["scope_hosts"] = [objective_service.scope_guard.normalize_host(target)]
+        roe_saved = roe
     data = await generate_plan(req.name, target, req.scope, req.methodology, req.depth,
                                use_ai=req.use_ai, profile=req.profile)
 
@@ -57,6 +83,8 @@ async def generate(req: PlanGenerateRequest, db: AsyncSession = Depends(get_db))
         depth=req.depth,
         profile=req.profile,
         status="draft",
+        objective=objective or None,
+        roe=roe_saved,
         summary=data["summary"],
         phases=[{"order": p["order"], "name": p["name"]} for p in data["phases"]],
     )
@@ -149,6 +177,105 @@ async def autopilot(plan_id: int, background: BackgroundTasks, db: AsyncSession 
         raise HTTPException(status_code=409, detail="El autopilot ya esta en marcha para este plan")
     background.add_task(autopilot_service.run_autopilot, plan_id)
     return {"message": "Autopilot iniciado", "plan_id": plan_id}
+
+
+# ------------------------------------------------------ perfil Objetivo (IA al mando)
+
+@router.put("/{plan_id}/objective")
+async def update_objective(plan_id: int, req: ObjectiveUpdate,
+                           db: AsyncSession = Depends(get_db)):
+    """Edita objetivo y/o RoE (solo con el bucle parado)."""
+    plan = (await db.execute(select(Plan).where(Plan.id == plan_id))).scalar_one_or_none()
+    if not plan:
+        raise HTTPException(status_code=404, detail="Plan no encontrado")
+    if plan.status == "running":
+        raise HTTPException(status_code=409, detail="El plan se esta ejecutando")
+    if req.objective is not None:
+        plan.objective = req.objective.strip() or None
+    if req.roe is not None:
+        plan.roe = objective_service.normalize_roe(req.roe)
+        if not objective_service.roe_is_usable(plan.roe):
+            raise HTTPException(status_code=422, detail="el RoE necesita al menos un host en el alcance")
+    await db.commit()
+    return {"message": "Objetivo actualizado", "objective": plan.objective, "roe": plan.roe}
+
+
+@router.post("/{plan_id}/objective", status_code=202)
+async def start_objective(plan_id: int, background: BackgroundTasks,
+                          db: AsyncSession = Depends(get_db)):
+    """Perfil Objetivo: la IA decide y ejecuta accion a accion hasta el objetivo.
+    Los niveles marcados como 'preguntar' esperan aprobacion humana (sin respuesta = denegada)."""
+    plan = (await db.execute(select(Plan).where(Plan.id == plan_id))).scalar_one_or_none()
+    if not plan:
+        raise HTTPException(status_code=404, detail="Plan no encontrado")
+    if plan.status == "running":
+        raise HTTPException(status_code=409, detail="El plan ya se esta ejecutando")
+    if not get_claude_service().available():
+        raise HTTPException(status_code=400,
+                            detail="La IA no esta configurada: define AI_BASE_URL + AI_API_KEY + AI_MODEL "
+                                   "(inference endpoint) o ANTHROPIC_API_KEY, y reinicia la app")
+    if not (plan.objective or "").strip():
+        raise HTTPException(status_code=422, detail="este plan no tiene objetivo definido")
+    roe = objective_service.normalize_roe(plan.roe)
+    if not objective_service.roe_is_usable(roe):
+        raise HTTPException(status_code=422,
+                            detail="define el alcance en el RoE antes de lanzar el objetivo")
+    plan.roe = roe
+    await db.commit()
+    if not objective_service.try_acquire(plan_id):
+        raise HTTPException(status_code=409, detail="El objetivo ya esta en marcha para este plan")
+    background.add_task(objective_service.run_objective, plan_id)
+    return {"message": "Objetivo iniciado", "plan_id": plan_id}
+
+
+@router.get("/{plan_id}/objective")
+async def objective_state(plan_id: int, db: AsyncSession = Depends(get_db)):
+    """Estado del bucle: progreso + propuesta pendiente de aprobacion + senal de parada."""
+    plan = (await db.execute(select(Plan).where(Plan.id == plan_id))).scalar_one_or_none()
+    if not plan:
+        raise HTTPException(status_code=404, detail="Plan no encontrado")
+    status = objective_service.read_status(plan_id)
+    pending = objective_service._read_json(
+        objective_service._results_dir(plan_id) / objective_service.PENDING_FILE)
+    if pending and pending.get("status") != "pending":
+        pending = None
+    return {"objective": plan.objective or "", "roe": plan.roe,
+            "status": status, "pending": pending,
+            "stop_requested": objective_service.stop_requested(plan_id)}
+
+
+@router.post("/{plan_id}/objective/approval")
+async def objective_approval(plan_id: int, req: ApprovalRequest):
+    """Contesta la propuesta pendiente: approve | approve_tier | deny."""
+    ok, msg = objective_service.answer_approval(plan_id, req.decision)
+    if not ok:
+        raise HTTPException(status_code=409, detail=msg)
+    return {"message": msg}
+
+
+@router.post("/{plan_id}/objective/stop")
+async def objective_stop(plan_id: int):
+    """Kill switch: para el bucle en cuanto acabe la accion en curso."""
+    objective_service.request_stop(plan_id)
+    return {"message": "Parada solicitada"}
+
+
+@router.get("/{plan_id}/objective/audit")
+async def objective_audit(plan_id: int, limit: int = 200):
+    """Hilo de auditoria: cada decision/accion con su resultado (es el informe)."""
+    path = objective_service._results_dir(plan_id) / objective_service.AUDIT_FILE
+    import json as _json
+    entries = []
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()[-max(1, min(limit, 1000)):]
+        for line in lines:
+            try:
+                entries.append(_json.loads(line))
+            except ValueError:
+                continue
+    except OSError:
+        pass
+    return {"entries": entries}
 
 
 @router.post("/{plan_id}/reset")

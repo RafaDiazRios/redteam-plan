@@ -7,7 +7,7 @@ import { Chip, ErrorNote, PageHeader, ProgressBar, StatusBadge } from '../compon
 
 const DEPTHS = ['quick', 'standard', 'full'];
 const METHODS = ['PTES', 'OSSTMM', 'OWASP WSTG', 'Custom'];
-const PROFILES = ['normal', 'stealth'];
+const PROFILES = ['normal', 'stealth', 'objective'];
 
 export default function Plans() {
   const { lang, apiBase } = useApp();
@@ -18,7 +18,12 @@ export default function Plans() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [aiAvailable, setAiAvailable] = useState(false);
-  const [form, setForm] = useState({ name: '', target: '', scope: '', methodology: 'PTES', depth: 'standard', profile: 'stealth', use_ai: false });
+  const [form, setForm] = useState({
+    name: '', target: '', scope: '', methodology: 'PTES', depth: 'standard',
+    profile: 'stealth', use_ai: false,
+    objective: '', roeScope: '', roeTiers: '01', roeTier4: false,
+    roeTimeout: '300', roeConn: '24', roeGap: '2', roeWindow: '',
+  });
 
   const load = useCallback(async () => {
     try {
@@ -48,16 +53,47 @@ export default function Plans() {
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
+  const isObj = form.profile === 'objective';
+
+  const buildRoe = () => {
+    const [ws, we] = String(form.roeWindow || '').split('-').map((x) => x.trim());
+    const tierFlags = form.roeTiers || '';
+    return {
+      scope_hosts: String(form.roeScope || '').split(/[\n,]+/).map((x) => x.trim()).filter(Boolean),
+      tiers_auto: {
+        0: tierFlags.includes('0'), 1: tierFlags.includes('1'),
+        2: tierFlags.includes('2'), 3: tierFlags.includes('3'),
+      },
+      tier4_allowed: !!form.roeTier4,
+      approval_timeout_s: Number(form.roeTimeout) || 300,
+      stealth: {
+        conn_per_min: Number(form.roeConn) || 24,
+        min_gap_s: Number(form.roeGap) || 2,
+        window_start: ws || '', window_end: we || '',
+      },
+    };
+  };
+
   const submit = async (e) => {
     e.preventDefault();
     if (!form.name.trim() || !form.target.trim()) return;
     setBusy(true);
     setError('');
     try {
+      const body = { ...form };
+      if (isObj) {
+        body.roe = buildRoe();
+        delete body.roeScope; delete body.roeTiers; delete body.roeTier4;
+        delete body.roeTimeout; delete body.roeConn; delete body.roeGap; delete body.roeWindow;
+      } else {
+        delete body.objective;
+        delete body.roeScope; delete body.roeTiers; delete body.roeTier4;
+        delete body.roeTimeout; delete body.roeConn; delete body.roeGap; delete body.roeWindow;
+      }
       const res = await fetch(`${apiBase}/api/plans/generate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify(body),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || t('common.error'));
@@ -125,11 +161,65 @@ export default function Plans() {
             </select>
             {form.profile === 'normal' && <p className="text-[10px] text-gray-600 mt-1.5">Conexiones estándar, sin límites de velocidad. Para laboratorios controlados.</p>}
             {form.profile === 'stealth' && <p className="text-[10px] text-green-400/60 mt-1.5">Low & slow: DoH, 1 conexión cada 0,2-1 s, jitter, UA de Chrome. Para objetivos con EDR/SIEM/IDS.</p>}
+            {form.profile === 'objective' && <p className="text-[10px] text-purple-300/70 mt-1.5">{t('plan.objectiveNote')}</p>}
           </div>
           <div className="md:col-span-2">
             <label className="block text-xs text-gray-500 mb-1.5 uppercase tracking-wide">{t('form.scope')}</label>
             <textarea rows="2" className={inputCls} value={form.scope} onChange={set('scope')} />
           </div>
+          {isObj && (
+            <div className="md:col-span-2 rounded-lg border border-purple-500/30 bg-purple-500/5 p-4 space-y-3">
+              <div>
+                <label className="block text-xs text-gray-500 mb-1.5 uppercase tracking-wide">{t('form.objective')}</label>
+                <textarea rows="2" className={inputCls} value={form.objective} onChange={set('objective')} placeholder={t('form.objectivePh')} />
+              </div>
+              <div>
+                <label className="block text-xs text-gray-500 mb-1.5 uppercase tracking-wide">{t('form.roeScope')}</label>
+                <textarea rows="2" className={inputCls} value={form.roeScope} onChange={set('roeScope')} placeholder={form.target || 'corp.example.com, 10.0.0.0/16'} />
+              </div>
+              <div>
+                <p className="text-xs text-gray-500 mb-1.5 uppercase tracking-wide">{t('form.roeTiers')}</p>
+                <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                  {[0, 1, 2, 3].map((i) => (
+                    <label key={i} className="flex items-center gap-1.5 text-xs text-gray-400 cursor-pointer select-none">
+                      <input type="checkbox" checked={form.roeTiers.includes(String(i))}
+                        onChange={() => setForm((f) => ({
+                          ...f,
+                          roeTiers: f.roeTiers.includes(String(i)) ? f.roeTiers.replace(String(i), '') : f.roeTiers + i,
+                        }))}
+                        className="accent-purple-600 w-3.5 h-3.5" />
+                      {t(`tier.${i}`)}
+                    </label>
+                  ))}
+                  <label className="flex items-center gap-1.5 text-xs text-red-300/80 cursor-pointer select-none">
+                    <input type="checkbox" checked={form.roeTier4}
+                      onChange={() => setForm((f) => ({ ...f, roeTier4: !f.roeTier4 }))}
+                      className="accent-red-600 w-3.5 h-3.5" />
+                    {t('form.roeTier4')}
+                  </label>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs text-gray-500 mb-1.5">{t('form.roeTimeout')}</label>
+                  <input type="number" min="15" className={inputCls} value={form.roeTimeout} onChange={set('roeTimeout')} />
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-500 mb-1.5">{t('form.roeConn')}</label>
+                  <input type="number" min="1" className={inputCls} value={form.roeConn} onChange={set('roeConn')} />
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-500 mb-1.5">{t('form.roeGap')}</label>
+                  <input type="number" min="0" className={inputCls} value={form.roeGap} onChange={set('roeGap')} />
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-500 mb-1.5">{t('form.roeWindow')}</label>
+                  <input className={inputCls} value={form.roeWindow} onChange={set('roeWindow')} placeholder="02:00-05:00" />
+                </div>
+              </div>
+              <p className="text-[10px] text-purple-300/60">{t('form.roeHint')}</p>
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-4 mt-4">
           <label className="flex items-center gap-2 text-sm text-gray-400 cursor-pointer select-none">
@@ -137,7 +227,7 @@ export default function Plans() {
             {t('form.useAI')}
             {!aiAvailable && <span className="text-xs text-gray-600">(sin clave)</span>}
           </label>
-          <button type="submit" disabled={busy || !form.name.trim() || !form.target.trim()}
+          <button type="submit" disabled={busy || !form.name.trim() || !form.target.trim() || (isObj && !aiAvailable)}
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-semibold transition-colors">
             {busy ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
             {busy ? t('plans.generating') : t('plans.generate')}
@@ -163,8 +253,9 @@ export default function Plans() {
                     <Chip tone="red"><Target size={11} /> {p.target}</Chip>
                     <Chip>{p.methodology}</Chip>
                     <Chip>{t(`depth.${p.depth}`)}</Chip>
-                    <Chip tone={p.profile === 'stealth' ? 'green' : 'gray'}>
-                      {p.profile === 'stealth' ? t('profile.stealthShort') : t('profile.normal')}
+                    <Chip tone={p.profile === 'objective' ? 'purple' : p.profile === 'stealth' ? 'green' : 'gray'}>
+                      {p.profile === 'objective' ? t('profile.objectiveShort')
+                        : p.profile === 'stealth' ? t('profile.stealthShort') : t('profile.normal')}
                     </Chip>
                   </div>
                 </div>

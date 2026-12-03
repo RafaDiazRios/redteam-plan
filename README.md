@@ -57,6 +57,18 @@ export AI_MODEL="qwen2.5-coder:7b"
 
 `AI_PROVIDER` fuerza `anthropic` | `openai` (si no se indica: con `AI_BASE_URL` → openai). `GET /api/health` devuelve `ai_provider`, `ai_model` y `ai_base_url` activos, y el tooltip del botón Autopilot muestra el modelo en uso.
 
+## Perfil Objetivo (IA al mando, dentro del RoE)
+
+Además de Normal y Sigiloso, el generador admite el perfil **Objetivo**: escribes lo que quieres conseguir (*"conseguir lectura de secretos del DC"*), y la IA planea y ejecuta **acción a acción** hasta lograrlo — nunca fuera del sobre de reglas que definas. Cada acción se valida **en código** antes de ejecutarse (la IA no puede saltárselo con un prompt inyectado):
+
+1. **Alcance** (hosts/subdominios/CIDR): se comprueba el destino *real* (todos los hosts del comando, no lo que la IA declare). Fuera de alcance → **parada dura inmediata**. Las IPs de metadatos de cloud (169.254.169.254…), link-local y multicast están vetadas salvo listado exacto.
+2. **Niveles de acción** con auto-aprobación independiente: `0` pasivo, `1` recon activo, `2` explotación, `3` post-explotación, `4` destructivo. Los niveles marcados como "preguntar" muestran una **tarjeta de aprobación** (aprobar / aprobar nivel / denegar); **sin respuesta a tiempo se deniega**. El nivel 4 pide permiso siempre y viene bloqueado.
+3. **Presupuesto de sigilo**: techo de acciones/min (ventana deslizante), pausa mínima y ventana horaria. El código aplica la cadencia; la IA no decide el ritmo.
+4. **Paradas duras automáticas**: alcance violado, firma de honeypot en la salida, degradación del objetivo (timeouts repetidos) o N fallos seguidos. Botón de parada manual siempre visible.
+5. **Hilo de auditoría** (JSONL): cada decisión con su nivel, MITRE, comando, resultado y evidencia — es la base del informe.
+
+Requiere IA configurada (ver arriba). Endpoints: `POST/GET /api/plans/{id}/objective`, `POST .../objective/approval`, `POST .../objective/stop`, `GET .../objective/audit`.
+
 ## API
 
 | Método | Ruta | Descripción |
@@ -65,6 +77,11 @@ export AI_MODEL="qwen2.5-coder:7b"
 | GET | `/api/plans` · `/api/plans/{id}` | Lista / detalle con resultados |
 | POST | `/api/plans/{id}/run` | Ejecución secuencial en segundo plano |
 | POST | `/api/plans/{id}/autopilot` | Ejecuta todo y repara cada fallo con IA (autónomo) |
+| POST | `/api/plans/{id}/objective` | Perfil Objetivo: la IA decide y ejecuta hasta el objetivo (RoE) |
+| GET | `/api/plans/{id}/objective` | Progreso + aprobación pendiente + señal de parada |
+| POST | `/api/plans/{id}/objective/approval` | Contesta la propuesta: approve / approve_tier / deny |
+| POST | `/api/plans/{id}/objective/stop` | Kill switch del bucle objetivo |
+| GET | `/api/plans/{id}/objective/audit` | Hilo de auditoría (decisiones + salida de cada acción) |
 | POST | `/api/plans/{id}/reset` | Reinicia resultados |
 | DELETE | `/api/plans/{id}` | Borra plan, artefactos y resultados |
 | POST | `/api/tests/{id}/execute` | Ejecuta una prueba |

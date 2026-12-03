@@ -51,6 +51,7 @@ export function Chip({ children, tone = 'gray' }) {
     red: 'bg-red-600/15 border-red-600/40 text-red-300',
     purple: 'bg-purple-600/15 border-purple-600/40 text-purple-300',
     green: 'bg-green-600/15 border-green-600/40 text-green-300',
+    amber: 'bg-amber-500/15 border-amber-500/40 text-amber-300',
   };
   return (
     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium ${tones[tone] || tones.gray}`}>
