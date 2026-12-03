@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  ArrowLeft, BarChart3, ChevronDown, ChevronUp, FileText, Loader2, Pencil, Play, RotateCcw, Sparkles, Target,
+  ArrowLeft, BarChart3, Bot, ChevronDown, ChevronUp, FileText, Loader2, Pencil, Play, RotateCcw, Sparkles, Target,
   Terminal, X, Wrench,
 } from 'lucide-react';
 import { useApp } from '../context';
@@ -22,7 +22,12 @@ function PlanDetail() {
   const [busyAction, setBusyAction] = useState(null); // 'run' | 'regen'
   const [busyPlan, setBusyPlan] = useState(false);
   const [aiAvailable, setAiAvailable] = useState(false);
+  const [aiModel, setAiModel] = useState('');
   const [notice, setNotice] = useState(null); // { text, planId } — aviso verde de éxito
+
+  // --- autopilot IA ---
+  const [apProg, setApProg] = useState(null); // { planId, data }
+  const apActive = !!(apProg && (!apProg.data || apProg.data.status === 'running'));
 
   // --- auto-reparación con IA ---
   const [fixOffer, setFixOffer] = useState(null); // prueba fallida a la que ofrecer IA
@@ -52,7 +57,10 @@ function PlanDetail() {
   useEffect(() => { loadData(); }, [loadData]);
 
   useEffect(() => {
-    fetch(`${apiBase}/api/health`).then((r) => r.json()).then((h) => setAiAvailable(!!h.ai_available)).catch(() => {});
+    fetch(`${apiBase}/api/health`).then((r) => r.json()).then((h) => {
+      setAiAvailable(!!h.ai_available);
+      setAiModel(h.ai_model ? `${h.ai_provider} · ${h.ai_model}` : '');
+    }).catch(() => {});
   }, [apiBase]);
 
   // Polling en vivo mientras se ejecuta el plan (o una prueba suelta)
@@ -124,7 +132,46 @@ function PlanDetail() {
     setFixOffer(null);
     setFixProg(null);
     setFixDismissed([]);
+    setApProg(null);
   }, [id]);
+
+  const startAutopilot = async () => {
+    setBusyPlan(true);
+    setError('');
+    setNotice(null);
+    try {
+      const res = await fetch(`${apiBase}/api/plans/${id}/autopilot`, { method: 'POST' });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.detail || t('common.error'));
+      setApProg({ planId: data.plan.id, data: null });
+      loadData();
+    } catch (err) {
+      setError(err.message || t('common.apiError'));
+    } finally {
+      setBusyPlan(false);
+    }
+  };
+
+  // polling del progreso del autopilot (JSON en /results)
+  const apKey = apProg ? `${apProg.planId}:${apProg.data ? apProg.data.status : 'start'}` : null;
+  useEffect(() => {
+    if (!apProg || (apProg.data && apProg.data.status !== 'running')) return undefined;
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const res = await fetch(`${apiBase}/results/plan_${apProg.planId}/autopilot.json?t=${Date.now()}`,
+          { cache: 'no-store' });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (cancelled) return;
+        setApProg((prev) => (prev ? { ...prev, data: json } : prev));
+        if (json.status !== 'running') loadData();
+      } catch (err) { /* reintenta en el siguiente tick */ }
+    };
+    tick();
+    const iv = setInterval(tick, 2000);
+    return () => { cancelled = true; clearInterval(iv); };
+  }, [apKey, apiBase]);
 
   // detecta pruebas que acaban de fallar y ofrece la reparación con IA
   useEffect(() => {
@@ -220,6 +267,7 @@ function PlanDetail() {
     setNotice(null);
     setFixOffer(null);
     setFixProg(null);
+    setApProg(null);
     closeConsole();
     try {
       const res = await fetch(`${apiBase}/api/plans/${id}/reset`, { method: 'POST' });
@@ -430,6 +478,12 @@ function PlanDetail() {
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-gray-800 border border-gray-700 text-xs text-gray-400 hover:text-white disabled:opacity-40">
               <RotateCcw size={13} /> {t('plans.reset')}
             </button>
+            <button onClick={startAutopilot} disabled={running || busyPlan || apActive || !aiAvailable}
+              title={aiAvailable ? `${t('plan.autopilotTip')}${aiModel ? ` · ${aiModel}` : ''}` : t('plan.fixNoAI')}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-xs font-semibold">
+              {apActive ? <Loader2 size={14} className="animate-spin" /> : <Bot size={14} />}
+              {t('plan.autopilot')}
+            </button>
             <button onClick={runAll} disabled={running || busyPlan}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 text-xs font-semibold">
               {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
@@ -458,6 +512,56 @@ function PlanDetail() {
           </section>
         );
       })}
+
+      {/* progreso del autopilot IA */}
+      {apProg && (
+        <div className="mb-6 rounded-xl border border-purple-500/40 bg-purple-500/10 p-4">
+          <div className="flex items-center gap-2">
+            <Bot size={15} className="text-purple-300 shrink-0" />
+            <span className="text-sm font-semibold text-purple-200 flex-1">
+              {t('plan.autopilot')}{aiModel ? ` · ${aiModel}` : ''}
+            </span>
+            {apActive
+              ? <Loader2 size={14} className="animate-spin text-purple-300" />
+              : (
+                <button onClick={() => setApProg(null)} className="text-gray-400 hover:text-white">
+                  <X size={14} />
+                </button>
+              )}
+          </div>
+          <div className="mt-2 text-xs text-purple-200/80 space-y-1">
+            {!apProg.data && <p>{t('plan.apStarting')}</p>}
+            {apProg.data && (
+              <p>
+                {apProg.data.done}/{apProg.data.total} {t('plan.tests')}
+                {apProg.data.current && apProg.data.status === 'running' && (
+                  <span>
+                    {' · '}#{apProg.data.current.order} {apProg.data.current.title}
+                    {' '}({apProg.data.current.stage === 'autofix' ? t('plan.apFixing') : t('plan.apRunning')})
+                  </span>
+                )}
+              </p>
+            )}
+            {apProg.data && (
+              <p>
+                {t('plan.apFixed')}: {(apProg.data.fixed || []).length}
+                {' · '}{t('plan.apUnfixable')}: {(apProg.data.unfixable || []).length}
+              </p>
+            )}
+            {apProg.data && apProg.data.status !== 'running' && (
+              <p className={`font-semibold ${apProg.data.status === 'done' ? 'text-green-300' : 'text-amber-300'}`}>
+                {apProg.data.message}
+              </p>
+            )}
+          </div>
+          {apActive && apProg.data && (
+            <div className="mt-2 h-1.5 bg-black/30 rounded-full overflow-hidden">
+              <div className="h-full bg-purple-400 transition-all"
+                style={{ width: `${apProg.data.total ? Math.round(100 * apProg.data.done / apProg.data.total) : 0}%` }} />
+            </div>
+          )}
+        </div>
+      )}
 
       {/* oferta de reparación con IA al detectar un fallo nuevo */}
       {fixOffer && !fixProg && (

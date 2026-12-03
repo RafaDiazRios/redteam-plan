@@ -16,11 +16,30 @@ Style: pragmatic, evidence-driven, low-impact. Prefer passive techniques, respec
 
 
 class ClaudeService:
+    """Cliente de IA unificado.
+
+    Por defecto usa Anthropic (ANTHROPIC_API_KEY + CLAUDE_MODEL).
+    Para inference endpoints OpenAI-compatible (Hugging Face Inference Endpoints,
+    OpenRouter, Groq, Together, Ollama, vLLM...):
+      AI_BASE_URL=https://<endpoint>/v1  AI_API_KEY=...  AI_MODEL=<modelo>
+    AI_PROVIDER fuerza "anthropic" | "openai" (auto si no se indica).
+    AI_API_KEY tiene prioridad sobre ANTHROPIC_API_KEY; AI_MODEL sobre CLAUDE_MODEL."""
+
     def __init__(self):
-        self.api_key = os.getenv("ANTHROPIC_API_KEY", "")
-        self.model = os.getenv("CLAUDE_MODEL", "claude-opus-4-5")
+        self.base_url = (os.getenv("AI_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "").strip()
+        self.provider = os.getenv("AI_PROVIDER", "").strip().lower()
+        if self.provider not in ("anthropic", "openai"):
+            self.provider = "openai" if self.base_url else "anthropic"
+        self.api_key = (os.getenv("AI_API_KEY") or os.getenv("ANTHROPIC_API_KEY") or "").strip()
+        self.model = (os.getenv("AI_MODEL") or os.getenv("CLAUDE_MODEL") or "claude-opus-4-5").strip()
         self._client = None
         self._sdk = None
+
+    def describe(self) -> dict:
+        """Info del proveedor para health/UI (nunca expone la clave)."""
+        return {"provider": self.provider, "model": self.model,
+                "base_url": self.base_url or ("https://api.anthropic.com/v1" if self._sdk == "openai"
+                                              else "https://api.anthropic.com")}
 
     def available(self) -> bool:
         if not self.api_key:
@@ -34,19 +53,22 @@ class ClaudeService:
     def _get_client(self):
         if self._client is not None:
             return self._client
-        try:
-            import anthropic
-            self._client = anthropic.Anthropic(api_key=self.api_key)
-            self._sdk = "anthropic"
-        except ImportError:
+        if self.provider == "anthropic" and not self.base_url:
             try:
-                from openai import OpenAI
-                self._client = OpenAI(
-                    api_key=self.api_key,
-                    base_url=os.getenv("OPENAI_BASE_URL", "https://api.anthropic.com/v1"))
-                self._sdk = "openai"
+                import anthropic
+                self._client = anthropic.Anthropic(api_key=self.api_key)
+                self._sdk = "anthropic"
+                return self._client
             except ImportError:
-                raise RuntimeError("Instala 'anthropic' (o 'openai') para usar la IA")
+                pass  # sin SDK anthropic: cae al cliente OpenAI-compatible
+        try:
+            from openai import OpenAI
+        except ImportError:
+            raise RuntimeError("Instala 'openai' (o 'anthropic') para usar la IA")
+        self._client = OpenAI(api_key=self.api_key,
+                              base_url=self.base_url or "https://api.anthropic.com/v1")
+        self._sdk = "openai"
+        return self._client
 
     async def chat(self, message: str, system: str = None, max_tokens: int = 8000) -> str:
         """Envía un mensaje a Claude y devuelve el texto.

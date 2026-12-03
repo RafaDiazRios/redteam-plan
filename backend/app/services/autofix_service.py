@@ -144,8 +144,97 @@ def _save_progress(path, data):
             logger.warning("No se pudo escribir el progreso de autofix en %s", path)
 
 
+async def repair_loop(db, test, plan, prog_path=None, max_attempts=MAX_FIX_ATTEMPTS):
+    """Bucle revisar → corregir → reejecutar usando la sesión dada (lo usa también el
+    autopilot). No toca plan.status: eso lo gestiona el llamador. Devuelve el progreso."""
+    progress = {"test_id": test.id, "plan_id": plan.id, "status": "running",
+                "max_attempts": max_attempts, "attempts": [], "message": ""}
+
+    def save():
+        if prog_path:
+            _save_progress(prog_path, progress)
+
+    save()
+    history = []
+    try:
+        for n in range(1, max_attempts + 1):
+            source = None
+            if test.artifact_id:
+                art = (await db.execute(
+                    select(Artifact).where(Artifact.id == test.artifact_id))).scalar_one_or_none()
+                source = art.source_code if art else None
+
+            # 1) pedir la reparación a la IA
+            is_artifact = bool(test.artifact_type or test.artifact_id)
+            prompt = (_artifact_prompt(test, plan, source, "\n".join(history))
+                      if is_artifact else _command_prompt(test, plan, "\n".join(history)))
+            try:
+                reply = await get_claude_service().chat(prompt, system=FIX_SYSTEM, max_tokens=8000)
+            except Exception as exc:
+                progress["status"] = "error"
+                progress["message"] = f"La IA no respondio: {exc}"
+                save()
+                return progress
+            diagnosis = _parse_diagnosis(reply)
+
+            # 2) aplicar la corrección
+            if is_artifact:
+                code = _parse_code(reply)
+                if not code:
+                    progress["attempts"].append({"n": n, "status": "no_fix", "returncode": None,
+                                                 "diagnosis": diagnosis or "La IA no devolvio codigo utilizable"})
+                    history.append(f"Attempt {n}: unusable AI reply (no code block)")
+                    save()
+                    continue
+                artifact = await create_artifact(db, plan, test, test.artifact_type or "custom_fix",
+                                                 source=code)
+                if not artifact:
+                    progress["attempts"].append({"n": n, "status": "no_fix", "returncode": None,
+                                                 "diagnosis": diagnosis or "No se pudo ensamblar el artefacto"})
+                    save()
+                    continue
+                test.artifact_id = artifact.id
+                test.artifact_type = artifact.artifact_type
+            else:
+                command = _parse_command(reply)
+                if not command:
+                    progress["attempts"].append({"n": n, "status": "no_fix", "returncode": None,
+                                                 "diagnosis": diagnosis or "La IA no devolvio un comando utilizable"})
+                    history.append(f"Attempt {n}: unusable AI reply (no COMMAND line)")
+                    save()
+                    continue
+                test.command = command
+            await db.commit()
+
+            # 3) reejecutar (la salida se ve en la consola en vivo del front)
+            await execute_test(test, plan, db)
+            progress["attempts"].append({
+                "n": n, "status": test.status, "returncode": test.returncode,
+                "diagnosis": diagnosis, "error": (test.error or "")[:600]})
+            history.append(f"Attempt {n}: {diagnosis[:200]} -> exit {test.returncode}; "
+                           f"stderr: {(test.error or '')[:300]}")
+            save()
+
+            if test.status == "pass":
+                progress["status"] = "done"
+                progress["message"] = f"Prueba reparada por la IA en {n} intento(s)"
+                save()
+                return progress
+
+        progress["status"] = "failed"
+        progress["message"] = (f"La IA no logro que la prueba pasara tras {max_attempts} intentos. "
+                               "Revisa el ultimo error: puede ser un fallo del entorno o del objetivo.")
+    except Exception as exc:
+        logger.exception("Autofix de la prueba %s fallo", test.id)
+        progress["status"] = "error"
+        progress["message"] = f"{type(exc).__name__}: {exc}"
+    finally:
+        save()
+    return progress
+
+
 async def run_autofix(test_id: int):
-    """Bucle revisar → corregir → reejecutar, hasta que pase o se agoten los intentos."""
+    """Reparación bajo demanda de una prueba: bloquea el plan y lanza repair_loop."""
     try:
         async with AsyncSessionLocal() as db:
             test = (await db.execute(select(TestItem).where(TestItem.id == test_id))).scalar_one_or_none()
@@ -155,91 +244,15 @@ async def run_autofix(test_id: int):
             results_dir = settings.RESULTS_DIR / f"plan_{plan.id}"
             results_dir.mkdir(parents=True, exist_ok=True)
             prog_path = results_dir / f"autofix_{test_id}.json"
-            progress = {"test_id": test_id, "plan_id": plan.id, "status": "running",
-                        "max_attempts": MAX_FIX_ATTEMPTS, "attempts": [], "message": ""}
-            _save_progress(prog_path, progress)
 
             # bloquea run/reset/delete del plan mientras dura la reparación
             prev_plan_status = plan.status if plan.status != "running" else "draft"
             plan.status = "running"
             await db.commit()
-
-            history = []
             try:
-                for n in range(1, MAX_FIX_ATTEMPTS + 1):
-                    source = None
-                    if test.artifact_id:
-                        art = (await db.execute(
-                            select(Artifact).where(Artifact.id == test.artifact_id))).scalar_one_or_none()
-                        source = art.source_code if art else None
-
-                    # 1) pedir la reparación a la IA
-                    is_artifact = bool(test.artifact_type or test.artifact_id)
-                    prompt = (_artifact_prompt(test, plan, source, "\n".join(history))
-                              if is_artifact else _command_prompt(test, plan, "\n".join(history)))
-                    try:
-                        reply = await get_claude_service().chat(prompt, system=FIX_SYSTEM, max_tokens=8000)
-                    except Exception as exc:
-                        progress["status"] = "error"
-                        progress["message"] = f"La IA no respondio: {exc}"
-                        _save_progress(prog_path, progress)
-                        return
-                    diagnosis = _parse_diagnosis(reply)
-
-                    # 2) aplicar la corrección
-                    if is_artifact:
-                        code = _parse_code(reply)
-                        if not code:
-                            progress["attempts"].append({"n": n, "status": "no_fix", "returncode": None,
-                                                         "diagnosis": diagnosis or "La IA no devolvio codigo utilizable"})
-                            history.append(f"Attempt {n}: unusable AI reply (no code block)")
-                            _save_progress(prog_path, progress)
-                            continue
-                        artifact = await create_artifact(db, plan, test, test.artifact_type or "custom_fix",
-                                                         source=code)
-                        if not artifact:
-                            progress["attempts"].append({"n": n, "status": "no_fix", "returncode": None,
-                                                         "diagnosis": diagnosis or "No se pudo ensamblar el artefacto"})
-                            _save_progress(prog_path, progress)
-                            continue
-                        test.artifact_id = artifact.id
-                        test.artifact_type = artifact.artifact_type
-                    else:
-                        command = _parse_command(reply)
-                        if not command:
-                            progress["attempts"].append({"n": n, "status": "no_fix", "returncode": None,
-                                                         "diagnosis": diagnosis or "La IA no devolvio un comando utilizable"})
-                            history.append(f"Attempt {n}: unusable AI reply (no COMMAND line)")
-                            _save_progress(prog_path, progress)
-                            continue
-                        test.command = command
-                    await db.commit()
-
-                    # 3) reejecutar (la salida se ve en la consola en vivo del front)
-                    await execute_test(test, plan, db)
-                    progress["attempts"].append({
-                        "n": n, "status": test.status, "returncode": test.returncode,
-                        "diagnosis": diagnosis, "error": (test.error or "")[:600]})
-                    history.append(f"Attempt {n}: {diagnosis[:200]} -> exit {test.returncode}; "
-                                   f"stderr: {(test.error or '')[:300]}")
-                    _save_progress(prog_path, progress)
-
-                    if test.status == "pass":
-                        progress["status"] = "done"
-                        progress["message"] = f"Prueba reparada por la IA en {n} intento(s)"
-                        _save_progress(prog_path, progress)
-                        return
-
-                progress["status"] = "failed"
-                progress["message"] = (f"La IA no logro que la prueba pasara tras {MAX_FIX_ATTEMPTS} intentos. "
-                                       "Revisa el ultimo error: puede ser un fallo del entorno o del objetivo.")
-            except Exception as exc:
-                logger.exception("Autofix de la prueba %s fallo", test_id)
-                progress["status"] = "error"
-                progress["message"] = f"{type(exc).__name__}: {exc}"
+                await repair_loop(db, test, plan, prog_path)
             finally:
                 plan.status = prev_plan_status
                 await db.commit()
-                _save_progress(prog_path, progress)
     finally:
         release(test_id)

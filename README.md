@@ -34,6 +34,29 @@ cd frontend && npm start
 
 Sin configuración adicional todo funciona en modo 100% local. Si exportas `ANTHROPIC_API_KEY`, el diseño del plan (y los artefactos de tipos desconocidos) se hace con Claude; si falla, hay caída automática a la biblioteca técnica integrada.
 
+## IA: Anthropic o inference endpoints
+
+Tres funciones usan IA: el **Companion** (briefing/chat), el **autofix** (botón 🔧: la IA revisa una prueba fallida y la reejecuta hasta que pase, máx. 3 intentos) y el **Autopilot IA** (ejecuta el plan entero y repara cada fallo automáticamente, sin pedir confirmación). Sin clave todo sigue funcionando en modo local y esas funciones se desactivan con un aviso.
+
+Por defecto usa **Anthropic**: `ANTHROPIC_API_KEY` (+ `CLAUDE_MODEL`, opcional). Para cualquier **inference endpoint OpenAI-compatible** — Hugging Face Inference Endpoints, OpenRouter, Groq, Together, Ollama, vLLM…:
+
+```powershell
+# Windows (PowerShell) — p. ej. Hugging Face Inference Endpoint
+$env:AI_BASE_URL = "https://xxx.eu-west-1.aws.endpoints.huggingface.cloud/v1"
+$env:AI_API_KEY  = "hf_..."
+$env:AI_MODEL    = "meta-llama/Llama-3.1-8B-Instruct"
+.\run_desktop.bat
+```
+```bash
+# Kali / bash — p. ej. Ollama en local
+export AI_BASE_URL="http://localhost:11434/v1"
+export AI_API_KEY="ollama"            # Ollama no la valida: cualquier valor
+export AI_MODEL="qwen2.5-coder:7b"
+./run_desktop.sh
+```
+
+`AI_PROVIDER` fuerza `anthropic` | `openai` (si no se indica: con `AI_BASE_URL` → openai). `GET /api/health` devuelve `ai_provider`, `ai_model` y `ai_base_url` activos, y el tooltip del botón Autopilot muestra el modelo en uso.
+
 ## API
 
 | Método | Ruta | Descripción |
@@ -41,16 +64,18 @@ Sin configuración adicional todo funciona en modo 100% local. Si exportas `ANTH
 | POST | `/api/plans/generate` | Genera plan + pruebas + artefactos |
 | GET | `/api/plans` · `/api/plans/{id}` | Lista / detalle con resultados |
 | POST | `/api/plans/{id}/run` | Ejecución secuencial en segundo plano |
+| POST | `/api/plans/{id}/autopilot` | Ejecuta todo y repara cada fallo con IA (autónomo) |
 | POST | `/api/plans/{id}/reset` | Reinicia resultados |
 | DELETE | `/api/plans/{id}` | Borra plan, artefactos y resultados |
 | POST | `/api/tests/{id}/execute` | Ejecuta una prueba |
+| POST | `/api/tests/{id}/autofix` | Reparación IA de la prueba fallida (máx. 3 intentos) |
 | POST | `/api/tests/{id}/regenerate` | Regenera su artefacto (IA opcional) |
 | PUT | `/api/tests/{id}` | Edita comando/título (pasa a pendiente) |
 | GET | `/api/artifacts?plan_id=` · `/{id}` | Lista / código fuente |
 | GET | `/api/companion/briefing/{id}` · `/history/{id}` | Briefing y conversación del Companion |
 | POST | `/api/companion/chat` | Habla con el Companion sobre los resultados |
-| GET | `/api/health` | Estado + disponibilidad de IA |
-| — | `/results/...` | Informes HTML (ficheros estáticos) |
+| GET | `/api/health` | Estado + proveedor/modelo de IA activo |
+| — | `/results/...` | Informes HTML, streams en vivo y progreso (ficheros estáticos) |
 
 ## Estructura
 

@@ -14,6 +14,8 @@ from app.serializers import plan_out, test_out, art_out
 from app.services.artifact_service import create_artifact
 from app.services.executor_service import run_plan
 from app.services.planner_service import generate_plan
+from app.services import autopilot_service
+from app.services.claude_service import get_claude_service
 
 router = APIRouter(prefix="/api/plans", tags=["plans"])
 
@@ -129,6 +131,24 @@ async def run(plan_id: int, background: BackgroundTasks, db: AsyncSession = Depe
         raise HTTPException(status_code=409, detail="El plan ya se esta ejecutando")
     background.add_task(run_plan, plan_id)
     return {"message": "Ejecucion iniciada", "plan_id": plan_id}
+
+
+@router.post("/{plan_id}/autopilot", status_code=202)
+async def autopilot(plan_id: int, background: BackgroundTasks, db: AsyncSession = Depends(get_db)):
+    """Modo autónomo: ejecuta todo el plan y repara con IA cada prueba que falle."""
+    plan = (await db.execute(select(Plan).where(Plan.id == plan_id))).scalar_one_or_none()
+    if not plan:
+        raise HTTPException(status_code=404, detail="Plan no encontrado")
+    if plan.status == "running":
+        raise HTTPException(status_code=409, detail="El plan ya se esta ejecutando")
+    if not get_claude_service().available():
+        raise HTTPException(status_code=400,
+                            detail="La IA no esta configurada: define AI_BASE_URL + AI_API_KEY + AI_MODEL "
+                                   "(inference endpoint) o ANTHROPIC_API_KEY, y reinicia la app")
+    if not autopilot_service.try_acquire(plan_id):
+        raise HTTPException(status_code=409, detail="El autopilot ya esta en marcha para este plan")
+    background.add_task(autopilot_service.run_autopilot, plan_id)
+    return {"message": "Autopilot iniciado", "plan_id": plan_id}
 
 
 @router.post("/{plan_id}/reset")

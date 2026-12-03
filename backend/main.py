@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 from app.config import settings
 from app.models.database import init_db
 from app.routers import companion, plans, tests, artifacts
+from app.services.claude_service import get_claude_service
 
 
 @asynccontextmanager
@@ -25,7 +26,9 @@ async def lifespan(app: FastAPI):
     logger.info("=" * 60)
     await init_db()
     logger.info("[OK] Base de datos inicializada")
-    logger.info("[OK] IA disponible: %s", bool(settings.ANTHROPIC_API_KEY))
+    claude = get_claude_service()
+    logger.info("[OK] IA disponible: %s (%s · %s)", claude.available(),
+                claude.provider, claude.model)
     logger.info("[OK] API en http://%s:%s (docs: /docs)", settings.API_HOST, settings.API_PORT)
     yield
     logger.info("RedTeam Plan — servidor detenido")
@@ -58,9 +61,13 @@ async def root():
 
 @app.get("/api/health")
 async def health():
+    claude = get_claude_service()
     return {
         "status": "healthy",
-        "ai_available": bool(settings.ANTHROPIC_API_KEY),
+        "ai_available": claude.available(),
+        "ai_provider": claude.provider,
+        "ai_model": claude.model,
+        "ai_base_url": claude.base_url or None,
         "artifacts_dir": str(settings.ARTIFACTS_DIR),
         "results_dir": str(settings.RESULTS_DIR),
         "db": settings.DB_PATH,
