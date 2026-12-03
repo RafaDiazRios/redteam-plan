@@ -55,6 +55,61 @@ Diseñado para objetivos con EDR/AV, SIEM, NIDS o SOC:
 | RAPTOR | Motor agentic que usa solo herramientas estándar y deja informe en `results/plan_*/raptor_report.md`. |
 
 Cada resultado marca `"stealth": true` y el informe indica el perfil usado.
+## 3c. Metodologias - que eliges y que cambia
+
+Al crear un plan eliges una **metodologia**: PTES, OSSTMM, OWASP WSTG o Custom. La metodologia **no cambia las herramientas que se ejecutan** - define el **marco de referencia** con el que se estructura el informe, el orden de las fases y el contexto que se le da a la IA si la activas:
+
+| Metodologia | Descripcion | Cuando usarla |
+|---|---|---|
+| **PTES** (Penetration Testing Execution Standard) | El estandar de facto para pentests. Siete fases: pre-engagement, inteligencia, modelado de amenazas, analisis de vulnerabilidades, explotacion, post-explotacion, reporting. Cubre red, web, social. | **Default de la app.** Pentest general: servidor, red, web, AD. |
+| **OSSTMM** (Open Source Security Testing Methodology Manual) | Metricas operacionales de seguridad. Canales: humano, fisico, wireless, telecomunicaciones, redes de datos. Mas cuantitativo que PTES. | Auditorias con metricas cuantificables, seguridad operacional. |
+| **OWASP WSTG** (Web Security Testing Guide) | Foco en aplicaciones web: autenticacion, gestion de sesiones, validacion de entrada, inyecciones, logica de negocio, APIs, criptografia aplicada. | El objetivo es una webapp o API (no red/infraestructura). |
+| **Custom** | Sin marco fijo: la IA (o tu, editando comandos) disena un enfoque a medida del objetivo. | Objetivos atipicos: IoT, OT, movil, aplicaciones legacy, combo web+red+AD. |
+
+**En la practica, que cambia en la app:**
+- **Etiqueta el plan** y las fases: quien lee el informe PDF sabe que estandar se siguio.
+- **Contextualiza el diseno con IA**: si activas "Disenar el plan con IA (Claude)", la metodologia se pasa al prompt junto con el objetivo, alcance y profundidad - asi Claude prioriza las pruebas que el marco espera (PTES: red + web + AD; WSTG: solo web; OSSTMM: metricas y canales).
+- **No cambia las plantillas tecnicas**: los artefactos (port_scanner, http_headers, ad_roles...) son los mismos independientemente de la metodologia; lo que cambia es el orden y la narrativa del informe.
+
+En resumen: la metodologia es el **lenguaje y la estructura** con la que defines y presentas el test - no el motor de ejecucion.
+
+## 3d. RAPTOR - que es y que NO es
+
+| Pregunta | Respuesta |
+|---|---|
+| Es una metodologia? | **No.** La metodologia (PTES, OSSTMM...) estructura el informe y guia el diseno con IA. RAPTOR es independiente del marco elegido. |
+| Es un rol o perfil? | **No.** El perfil (Normal / Sigiloso) define la velocidad y el sigilo de las conexiones. RAPTOR respeta el perfil (en stealth, el agente usa low & slow) pero no lo define. |
+| Es el motor de explotacion? | **Si.** RAPTOR es un **framework agentic** (gadievron/raptor, MIT) sobre Claude Code que investiga el objetivo, prioriza vias de explotacion y ejecuta pruebas no destructivas - como una prueba mas del plan. |
+
+**Como se integra en la arquitectura:**
+
+`
+Tu plan (PTES/OSSTMM/...) define el QUIEN, el QUE y el COMO:
+  Fase 1: Reconocimiento        -> artefactos locales (DoH, headers, port-scan)
+  Fase 2: Escaneo               -> artefactos locales (banners, dir-buster, TLS)
+  Fase 3: Explotacion           -> artefactos locales (SQLi, TLS)  +  RAPTOR <- motor agentic
+  Fase 4: Windows-AD (pasivo)   -> artefactos locales (ad_roles, ntlm_info, kerberos, shares)
+  Fase 5: Reporting             -> artefacto final_report (HTML)  +  PDF
+`
+
+RAPTOR entra en la **fase 3 (Explotacion)** como una prueba mas (aptor_run). Cuando se ejecuta:
+
+1. **Lee los resultados** de las pruebas anteriores (puertos, tecnologias, hallazgos, errores) desde esults/plan_<id>/.
+2. **Escribe la mision** (aptor_mission.md): objetivo, hallazgos, instrucciones estilo RAPTOR (adversarial, evidencia, timebox, no destructivo).
+3. **Lanza el agente**: claude -p "<mision>" dentro de 	hird_party/raptor - Claude Code carga las skills, sub-agentes y reglas de RAPTOR.
+4. **Guarda el informe** (aptor_report.md): hallazgos del agente, evidencia (comandos + salida), siguiente movimiento.
+5. El **Companion** lee el informe RAPTOR y lo incorpora al briefing y al chat para que decidas la explotacion manual con contexto.
+
+**Diferencia entre RAPTOR y el Companion:**
+
+| | Companion | RAPTOR |
+|---|---|---|
+| Que hace | **Analiza** los resultados y te sugiere que hacer | **Ejecuta** la explotacion (investiga, prueba, documenta) |
+| Es... | Consultor estrategico | Motor operativo |
+| Donde vive | Siempre disponible, en el lateral de la pagina Resultados | En la fase Explotacion (tercera prueba en standard/full) |
+| Sin Claude | Analista local determinista (funciona sin clave) | Indica como lanzarlo a mano (la mision queda preparada) |
+
+En resumen: el **Companion te dice que hacer**; **RAPTOR lo hace** (dentro de su marco de seguridad: no destructivo, timebox, evidencia documentada).
 
 ## 4. Artefactos disponibles (todos stdlib, sin dependencias externas)
 
