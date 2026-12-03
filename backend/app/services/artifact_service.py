@@ -135,19 +135,21 @@ async def claude_script(artifact_type: str, target: str, purpose: str) -> str:
     return match.group(1) if match else response
 
 
-async def create_artifact(db, plan, test, artifact_type: str, use_ai: bool = False, force_ai: bool = False):
+async def create_artifact(db, plan, test, artifact_type: str, use_ai: bool = False, force_ai: bool = False,
+                          source: Optional[str] = None):
     """Crea (y escribe a disco) el artefacto de una prueba. Devuelve el Artifact o None.
 
     use_ai:   intenta IA solo para tipos desconocidos (los conocidos usan plantilla: rápido y fiable)
-    force_ai: fuerza IA aunque la plantilla exista (con fallback a plantilla si falla)"""
-    source, generator = None, "template"
-    if force_ai or (use_ai and artifact_type not in TEMPLATE_BODIES):
+    force_ai: fuerza IA aunque la plantilla exista (con fallback a plantilla si falla)
+    source:   código ya generado (p. ej. por el autofix con IA): se usa tal cual, sin llamar a la IA"""
+    src, generator = source, ("claude" if source else "template")
+    if src is None and (force_ai or (use_ai and artifact_type not in TEMPLATE_BODIES)):
         try:
-            source = await claude_script(artifact_type, plan.target, (test.description or "")[:500])
+            src = await claude_script(artifact_type, plan.target, (test.description or "")[:500])
             generator = "claude"
         except Exception as exc:
             logger.warning("Generación con IA falló (%s); usando plantilla: %s", artifact_type, exc)
-    final = build_script(artifact_type, source)
+    final = build_script(artifact_type, src)
     if final is None:
         return None
     artifact_dir = settings.ARTIFACTS_DIR / f"plan_{plan.id}"

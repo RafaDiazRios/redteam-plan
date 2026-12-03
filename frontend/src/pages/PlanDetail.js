@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft, BarChart3, ChevronDown, ChevronUp, FileText, Loader2, Pencil, Play, RotateCcw, Sparkles, Target,
-  Terminal, X,
+  Terminal, X, Wrench,
 } from 'lucide-react';
 import { useApp } from '../context';
 import { useTranslation } from '../i18n/translations';
@@ -23,6 +23,13 @@ function PlanDetail() {
   const [busyPlan, setBusyPlan] = useState(false);
   const [aiAvailable, setAiAvailable] = useState(false);
   const [notice, setNotice] = useState(null); // { text, planId } — aviso verde de éxito
+
+  // --- auto-reparación con IA ---
+  const [fixOffer, setFixOffer] = useState(null); // prueba fallida a la que ofrecer IA
+  const [fixProg, setFixProg] = useState(null);   // { testId, planId, order, title, data }
+  const [fixDismissed, setFixDismissed] = useState([]);
+  const prevFailRef = useRef(null);               // null = primera carga (no ofrecer fails antiguos)
+  const fixActive = !!(fixProg && (!fixProg.data || fixProg.data.status === 'running'));
 
   // --- consola en vivo (split-screen) ---
   const [streamTest, setStreamTest] = useState(null); // prueba mostrada en la consola
@@ -111,6 +118,63 @@ function PlanDetail() {
     return () => clearTimeout(to);
   }, [notice]);
 
+  // al cambiar de plan: reinicia el estado del autofix
+  useEffect(() => {
+    prevFailRef.current = null;
+    setFixOffer(null);
+    setFixProg(null);
+    setFixDismissed([]);
+  }, [id]);
+
+  // detecta pruebas que acaban de fallar y ofrece la reparación con IA
+  useEffect(() => {
+    if (!data) return;
+    const failIds = new Set(data.tests.filter((x) => x.status === 'fail').map((x) => x.id));
+    if (prevFailRef.current === null) { prevFailRef.current = failIds; return; }
+    const newFails = data.tests.filter((x) => x.status === 'fail' && !prevFailRef.current.has(x.id));
+    prevFailRef.current = failIds;
+    if (newFails.length && aiAvailable && !fixProg && !fixOffer) {
+      const cand = newFails.find((x) => !fixDismissed.includes(x.id));
+      if (cand) setFixOffer(cand);
+    }
+  }, [data, aiAvailable, fixProg, fixOffer, fixDismissed]);
+
+  const startAutofix = async (test) => {
+    setFixOffer(null);
+    setNotice(null);
+    setError('');
+    try {
+      const res = await fetch(`${apiBase}/api/tests/${test.id}/autofix`, { method: 'POST' });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.detail || t('common.error'));
+      setFixProg({ testId: test.id, planId: data.plan.id, order: test.order, title: test.title, data: null });
+    } catch (err) {
+      setError(err.message || t('common.apiError'));
+    }
+  };
+
+  // polling del progreso de la reparación (JSON en /results)
+  const fpKey = fixProg ? `${fixProg.testId}:${fixProg.data ? fixProg.data.status : 'start'}` : null;
+  useEffect(() => {
+    if (!fixProg || (fixProg.data && fixProg.data.status !== 'running')) return undefined;
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const res = await fetch(
+          `${apiBase}/results/plan_${fixProg.planId}/autofix_${fixProg.testId}.json?t=${Date.now()}`,
+          { cache: 'no-store' });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (cancelled) return;
+        setFixProg((prev) => (prev ? { ...prev, data: json } : prev));
+        if (json.status !== 'running') loadData();
+      } catch (err) { /* reintenta en el siguiente tick */ }
+    };
+    tick();
+    const iv = setInterval(tick, 2000);
+    return () => { cancelled = true; clearInterval(iv); };
+  }, [fpKey, apiBase]);
+
   const runOne = async (test) => {
     setBusyTest(test.id);
     setBusyAction('run');
@@ -154,6 +218,8 @@ function PlanDetail() {
     setBusyPlan(true);
     setError('');
     setNotice(null);
+    setFixOffer(null);
+    setFixProg(null);
     closeConsole();
     try {
       const res = await fetch(`${apiBase}/api/plans/${id}/reset`, { method: 'POST' });
@@ -249,6 +315,14 @@ function PlanDetail() {
               title={aiAvailable ? t('plan.regenerate') : t('plan.regenerateLocal')}
               className="p-2 rounded-lg bg-gray-800 hover:bg-gray-700 disabled:opacity-40">
               {busyTest === test.id && busyAction === 'regen' ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+            </button>
+          )}
+          {test.status === 'fail' && (test.artifact_type || test.command) && (
+            <button onClick={() => startAutofix(test)}
+              disabled={running || busyTest === test.id || fixActive || !aiAvailable}
+              title={aiAvailable ? t('plan.fix') : t('plan.fixNoAI')}
+              className="p-2 rounded-lg bg-gray-800 hover:bg-gray-700 disabled:opacity-40 text-amber-400">
+              <Wrench size={14} />
             </button>
           )}
           {(test.output || test.error || test.results_json) && (
@@ -384,6 +458,67 @@ function PlanDetail() {
           </section>
         );
       })}
+
+      {/* oferta de reparación con IA al detectar un fallo nuevo */}
+      {fixOffer && !fixProg && (
+        <div className="mb-6 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 flex flex-wrap items-center gap-3">
+          <Wrench size={16} className="text-amber-400 shrink-0" />
+          <div className="flex-1 min-w-[220px]">
+            <p className="text-sm font-semibold text-amber-300">{t('plan.fixOfferTitle')}</p>
+            <p className="text-xs text-amber-200/70 mt-0.5">
+              #{fixOffer.order} {fixOffer.title} — {t('plan.fixOfferText')}
+            </p>
+          </div>
+          <button onClick={() => startAutofix(fixOffer)}
+            className="px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-black text-xs font-semibold">
+            {t('plan.fixStart')}
+          </button>
+          <button onClick={() => { setFixDismissed((d) => [...d, fixOffer.id]); setFixOffer(null); }}
+            className="px-3 py-2 rounded-lg bg-gray-800 border border-gray-700 text-xs text-gray-300 hover:text-white">
+            {t('plan.fixDismiss')}
+          </button>
+        </div>
+      )}
+
+      {/* progreso de la reparación con IA */}
+      {fixProg && (
+        <div className="mb-6 rounded-xl border border-purple-500/40 bg-purple-500/10 p-4">
+          <div className="flex items-center gap-2 mb-2">
+            <Wrench size={15} className="text-purple-300 shrink-0" />
+            <span className="text-sm font-semibold text-purple-200 flex-1">
+              {t('plan.fixRunningTitle')} — #{fixProg.order} {fixProg.title}
+            </span>
+            {fixActive
+              ? <Loader2 size={14} className="animate-spin text-purple-300" />
+              : (
+                <button onClick={() => setFixProg(null)} className="text-gray-400 hover:text-white">
+                  <X size={14} />
+                </button>
+              )}
+          </div>
+          {fixActive && !(fixProg.data && fixProg.data.attempts && fixProg.data.attempts.length) && (
+            <p className="text-xs text-purple-200/70">{t('plan.fixThinking')}</p>
+          )}
+          <div className="space-y-2">
+            {((fixProg.data && fixProg.data.attempts) || []).map((a) => (
+              <div key={a.n} className="text-xs bg-black/30 rounded-lg p-2.5 border border-purple-500/20">
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="font-mono text-purple-300">{t('plan.fixAttempt')} {a.n}</span>
+                  <StatusBadge status={a.status === 'pass' ? 'pass' : 'fail'} lang={lang} />
+                  {a.returncode != null && <span className="text-gray-500 font-mono">rc={a.returncode}</span>}
+                </div>
+                {a.diagnosis && <p className="text-gray-300 whitespace-pre-wrap">{a.diagnosis}</p>}
+                {a.error && <p className="text-red-300/70 mt-1 whitespace-pre-wrap">{a.error}</p>}
+              </div>
+            ))}
+          </div>
+          {fixProg.data && fixProg.data.status !== 'running' && (
+            <p className={`text-xs mt-2 font-semibold ${fixProg.data.status === 'done' ? 'text-green-300' : 'text-amber-300'}`}>
+              {fixProg.data.message}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* espaciador: deja ver el final de la lista con la consola abierta */}
       {streamTest && <div style={{ height: consoleOpen ? '38vh' : 46 }} aria-hidden="true" />}
