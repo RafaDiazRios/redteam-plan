@@ -42,16 +42,56 @@ async def _wait(proc, timeout: int):
         return 1, "", f"Timeout: la prueba no termino en {timeout}s"
 
 
-async def _run_shell(command: str, cwd: str, timeout: int):
+async def _drain_and_stream(proc, timeout: int, stream_path):
+    """Drena stdout/stderr de un proceso ya creado y los va escribiendo en
+    stream_path (tee) para que el front pueda hacer polling en vivo."""
+    sf = open(stream_path, "wb")
+    out_buf, err_buf = bytearray(), bytearray()
+    try:
+        async def _drain(stream, buf):
+            while True:
+                chunk = await stream.read(4096)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                sf.write(chunk)
+                sf.flush()
+
+        async def _full():
+            await asyncio.gather(
+                _drain(proc.stdout, out_buf), _drain(proc.stderr, err_buf))
+            await proc.wait()
+
+        try:
+            await asyncio.wait_for(_full(), timeout=timeout)
+        except asyncio.TimeoutError:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            return (1, bytes(out_buf).decode("utf-8", "ignore")[:MAX_OUTPUT],
+                    f"Timeout: la prueba no termino en {timeout}s")
+        return (proc.returncode,
+                bytes(out_buf).decode("utf-8", "ignore")[:MAX_OUTPUT],
+                bytes(err_buf).decode("utf-8", "ignore")[:MAX_OUTPUT])
+    finally:
+        sf.close()
+
+
+async def _run_shell(command: str, cwd: str, timeout: int, stream_path=None):
     proc = await asyncio.create_subprocess_shell(
         command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, cwd=cwd)
+    if stream_path:
+        return await _drain_and_stream(proc, timeout, stream_path)
     return await _wait(proc, timeout)
 
 
-async def _run_python(script: str, args, cwd: str, timeout: int):
+async def _run_python(script: str, args, cwd: str, timeout: int, stream_path=None):
     proc = await asyncio.create_subprocess_exec(
         sys.executable, script, *args,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, cwd=cwd, env=SUBPROCESS_ENV)
+    if stream_path:
+        return await _drain_and_stream(proc, timeout, stream_path)
     return await _wait(proc, timeout)
 
 
@@ -71,6 +111,13 @@ async def execute_test(test: TestItem, plan: Plan, db) -> TestItem:
     test.returncode = None
     await db.commit()
 
+    # stream en vivo: fichero que el front hace polling mientras corre la prueba
+    stream_file = results_dir / f"test_{test.id}.stream"
+    try:
+        stream_file.write_bytes(b"")
+    except Exception:
+        stream_file = None
+
     started = time.time()
     try:
         if test.artifact_id:
@@ -86,11 +133,13 @@ async def execute_test(test: TestItem, plan: Plan, db) -> TestItem:
                 if stealth:
                     # perfil sigiloso: conexiones espaciadas dentro del propio artefacto
                     args += ["--delay", "0.4"]
-                rc, out, err = await _run_python(artifact.file_path, args, str(results_dir), timeout)
+                rc, out, err = await _run_python(artifact.file_path, args, str(results_dir),
+                                                 timeout, stream_path=stream_file)
                 test.returncode, test.output, test.error = rc, out, err
                 test.status = "pass" if rc == 0 else "fail"
         elif test.command:
-            rc, out, err = await _run_shell(_fmt(test.command, plan.target), str(results_dir), timeout)
+            rc, out, err = await _run_shell(_fmt(test.command, plan.target), str(results_dir),
+                                            timeout, stream_path=stream_file)
             test.returncode, test.output, test.error = rc, out, err
             test.status = "pass" if rc == 0 else "fail"
         else:
@@ -98,6 +147,13 @@ async def execute_test(test: TestItem, plan: Plan, db) -> TestItem:
     except Exception as exc:  # defensa extra: una prueba nunca debe romper el plan
         logger.exception("Error ejecutando la prueba %s", test.id)
         test.status, test.error = "fail", f"{type(exc).__name__}: {exc}"
+
+    # errores pre-ejecución también al stream para que el front los muestre
+    if stream_file and test.error and not stream_file.stat().st_size:
+        try:
+            stream_file.write_text(test.error, encoding="utf-8")
+        except Exception:
+            pass
 
     if results_file.exists():
         try:

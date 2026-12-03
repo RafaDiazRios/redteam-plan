@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft, BarChart3, ChevronDown, ChevronUp, FileText, Loader2, Pencil, Play, RotateCcw, Sparkles, Target,
+  Terminal, X,
 } from 'lucide-react';
 import { useApp } from '../context';
 import { useTranslation } from '../i18n/translations';
@@ -20,6 +21,13 @@ function PlanDetail() {
   const [busyTest, setBusyTest] = useState(null);
   const [busyPlan, setBusyPlan] = useState(false);
   const [aiAvailable, setAiAvailable] = useState(false);
+
+  // --- consola en vivo (split-screen) ---
+  const [streamTest, setStreamTest] = useState(null); // prueba mostrada en la consola
+  const [streamOut, setStreamOut] = useState('');
+  const [consoleOpen, setConsoleOpen] = useState(true);
+  const streamIdRef = useRef(null);
+  const consoleRef = useRef(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -46,9 +54,61 @@ function PlanDetail() {
     return () => clearInterval(iv);
   }, [anyRunning, loadData]);
 
+  // Consola: adopta la prueba en ejecución y sincroniza su estado final
+  useEffect(() => {
+    if (!data) return;
+    const runningTest = data.tests.find((x) => x.status === 'running');
+    if (runningTest) {
+      if (streamIdRef.current !== runningTest.id) {
+        streamIdRef.current = runningTest.id;
+        setStreamOut('');
+        setConsoleOpen(true);
+      }
+      setStreamTest(runningTest);
+    } else if (streamIdRef.current != null) {
+      const done = data.tests.find((x) => x.id === streamIdRef.current);
+      if (done) setStreamTest(done);
+    }
+  }, [data]);
+
+  // Consola: polling del fichero de stream (1 s mientras corre)
+  const stId = streamTest ? streamTest.id : null;
+  const stStatus = streamTest ? streamTest.status : null;
+  const planId = data ? data.plan.id : null;
+  useEffect(() => {
+    if (!stId || !planId) return undefined;
+    let cancelled = false;
+    const fetchOnce = async () => {
+      try {
+        const res = await fetch(`${apiBase}/results/plan_${planId}/test_${stId}.stream?t=${Date.now()}`,
+          { cache: 'no-store' });
+        if (!res.ok) return;
+        const txt = await res.text();
+        if (!cancelled) setStreamOut(txt);
+      } catch (err) { /* ignora: siguiente tick lo reintentará */ }
+    };
+    fetchOnce();
+    if (stStatus === 'running') {
+      const iv = setInterval(fetchOnce, 1000);
+      return () => { cancelled = true; clearInterval(iv); };
+    }
+    return () => { cancelled = true; };
+  }, [stId, stStatus, planId, apiBase]);
+
+  // Consola: auto-scroll al final
+  useEffect(() => {
+    if (consoleRef.current) consoleRef.current.scrollTop = consoleRef.current.scrollHeight;
+  }, [streamOut, consoleOpen]);
+
+  const closeConsole = () => { streamIdRef.current = null; setStreamTest(null); setStreamOut(''); };
+
   const runOne = async (test) => {
     setBusyTest(test.id);
     setError('');
+    // optimista: marca la prueba como en ejecución para que el polling y la consola arranquen ya
+    setData((prev) => (prev
+      ? { ...prev, tests: prev.tests.map((x) => (x.id === test.id ? { ...x, status: 'running' } : x)) }
+      : prev));
     try {
       const res = await fetch(`${apiBase}/api/tests/${test.id}/execute`, { method: 'POST' });
       const out = await res.json();
@@ -80,6 +140,7 @@ function PlanDetail() {
   const resetPlan = async () => {
     setBusyPlan(true);
     setError('');
+    closeConsole();
     try {
       const res = await fetch(`${apiBase}/api/plans/${id}/reset`, { method: 'POST' });
       const out = await res.json();
@@ -287,6 +348,40 @@ function PlanDetail() {
           </section>
         );
       })}
+
+      {/* espaciador: deja ver el final de la lista con la consola abierta */}
+      {streamTest && <div style={{ height: consoleOpen ? '38vh' : 46 }} aria-hidden="true" />}
+
+      {/* consola en vivo (split-screen inferior) */}
+      {streamTest && (
+        <div className="fixed bottom-0 left-0 right-0 z-40 border-t-2 border-red-600/60 bg-black/95 shadow-2xl">
+          <div className="max-w-6xl mx-auto px-4">
+            <div className="flex items-center gap-2 py-2 border-b border-gray-800">
+              <Terminal size={13} className="text-red-400 shrink-0" />
+              <span className="text-[11px] text-gray-400 font-mono truncate flex-1">
+                #{streamTest.order} · {streamTest.title} · {streamTest.tool}
+              </span>
+              <StatusBadge status={streamTest.status} lang={lang} />
+              {streamTest.status === 'running'
+                ? <Loader2 size={13} className="animate-spin text-red-400 shrink-0" />
+                : (
+                  <button onClick={closeConsole} title={t('plan.consoleClose')}
+                    className="text-gray-600 hover:text-gray-300 p-0.5"><X size={14} /></button>
+                )}
+              <button onClick={() => setConsoleOpen(!consoleOpen)}
+                className="text-gray-600 hover:text-gray-300 p-0.5">
+                {consoleOpen ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+              </button>
+            </div>
+            {consoleOpen && (
+              <pre ref={consoleRef}
+                className="h-[32vh] py-3 text-[11px] leading-relaxed text-green-300 font-mono whitespace-pre-wrap overflow-y-auto">
+                {streamOut || t('plan.consoleWait')}
+              </pre>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

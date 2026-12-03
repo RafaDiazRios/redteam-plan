@@ -1,5 +1,0 @@
-PORT-8000: 1 (1=en marcha, 0=apagado)
-BUILD-EXISTS: True
-BUILD-HASH: main.01bce706.js
-LAST-COMMIT: e0be564 docs: agregar seccion metodologias y aclarar que es RAPTOR (no es metodologia ni perfil, es el motor de explotacion)
-GIT-DIRTY: 
