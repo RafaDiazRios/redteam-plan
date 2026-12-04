@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { AppContext, API_BASE } from './context';
 import { useTranslation } from './i18n/translations';
+import { AIEngineChip } from './components';
 import Plans from './pages/Plans';
 import PlanDetail from './pages/PlanDetail';
 import Artefacts from './pages/Artifacts';
@@ -75,6 +76,7 @@ function Sidebar({ isOpen, onClose, lang }) {
 }
 
 function Header({ onMenuToggle, lang, onLangToggle }) {
+  const { t } = useTranslation(lang);
   return (
     <header className="fixed top-0 right-0 left-0 lg:left-64 h-14 bg-gray-900 border-b border-gray-800 z-10 flex items-center justify-between px-4">
       <button onClick={onMenuToggle} className="lg:hidden text-gray-400 hover:text-white"><Menu size={22} /></button>
@@ -83,6 +85,7 @@ function Header({ onMenuToggle, lang, onLangToggle }) {
           <Globe size={14} />
           <span className="font-medium">{lang === 'es' ? 'ES' : 'EN'}</span>
         </button>
+        <AIEngineChip t={t} />
         <div className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-800 rounded-lg">
           <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
           <span className="text-xs text-gray-400">API :8000</span>

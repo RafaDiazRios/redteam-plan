@@ -42,6 +42,15 @@ export default function SettingsPage() {
         model: j.ai_model_raw || j.model || '',
       }));
       setError('');
+      // Consola: mostrar qué IA está operativa en este momento
+      console.log(
+        '[IA operativa]',
+        'disponible=' + j.ai_available,
+        '| proveedor=' + j.provider,
+        '| modelo=' + (j.ai_model_raw || j.model || '-'),
+        '| claude_cli=' + j.claude_cli,
+        '| raptor=' + j.raptor_present,
+      );
     } catch (err) {
       setError(t('common.apiError'));
     }

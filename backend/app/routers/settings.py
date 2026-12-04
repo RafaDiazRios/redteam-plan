@@ -81,8 +81,13 @@ def _apply_updates(updates: dict):
         else:
             os.environ.pop(key, None)
     ENV_PATH.write_text("\n".join(kept).rstrip() + "\n", encoding="utf-8")
-    logger.info("Ajustes de IA actualizados en %s (%s)", ENV_PATH,
-                ", ".join(sorted(updates)))
+    claude = get_claude_service()
+    key_hint = ""
+    if claude.api_key:
+        key_hint = f" · key=…{claude.api_key[-4:]}"
+    logger.info("IA operativa: disponible=%s | proveedor=%s | modelo=%s%s | ajustes guardados en %s (%s)",
+                claude.available(), claude.provider, claude.model, key_hint,
+                ENV_PATH, ", ".join(sorted(updates)))
 
 
 def _current_view() -> dict:

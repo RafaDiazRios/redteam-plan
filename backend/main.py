@@ -35,8 +35,11 @@ async def lifespan(app: FastAPI):
     await init_db()
     logger.info("[OK] Base de datos inicializada")
     claude = get_claude_service()
-    logger.info("[OK] IA disponible: %s (%s · %s)", claude.available(),
-                claude.provider, claude.model)
+    key_hint = ""
+    if claude.api_key:
+        key_hint = f" · key=…{claude.api_key[-4:]}"
+    logger.info("[OK] IA operativa: disponible=%s | proveedor=%s | modelo=%s%s",
+                claude.available(), claude.provider, claude.model, key_hint)
     logger.info("[OK] API en http://%s:%s (docs: /docs)", settings.API_HOST, settings.API_PORT)
     yield
     logger.info("RedTeam Plan — servidor detenido")

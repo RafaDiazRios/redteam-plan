@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { Terminal } from 'lucide-react';
 import { useTranslation } from './i18n/translations';
 
 const BADGES = {
@@ -76,5 +77,29 @@ export function PageHeader({ icon: Icon, title, subtitle, actions }) {
       </div>
       {actions && <div className="flex items-center gap-2">{actions}</div>}
     </div>
+  );
+}
+
+export function AIEngineChip({ t }) {
+  const [info, setInfo] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetch('http://localhost:8000/api/settings/ai')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (!cancelled) setInfo(j ?? { ai_available: false, provider: '-', model: '-' });
+      })
+      .catch(() => {
+        if (!cancelled) setInfo({ ai_available: false, provider: '-', model: '-' });
+      });
+    return () => { cancelled = true; };
+  }, []);
+  if (!info) return null;
+  const label = info.ai_available ? t('header.aiOn') : t('header.aiOff');
+  const model = info.model ? ` · ${info.model}` : '';
+  return (
+    <Chip tone={info.ai_available ? 'green' : 'red'} title={`${t('header.aiEngine')}: ${label}${model}`}>
+      <Terminal size={11} /> {label}{model}
+    </Chip>
   );
 }
