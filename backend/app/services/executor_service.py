@@ -21,7 +21,13 @@ from app.models.database import Artifact, Plan, TestItem, AsyncSessionLocal
 logger = logging.getLogger(__name__)
 
 MAX_OUTPUT = 40000
-SUBPROCESS_ENV = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+
+
+def _subprocess_env():
+    # Se construye en cada llamada (no al importar): las claves guardadas en
+    # Ajustes en caliente (ANTHROPIC_API_KEY para el CLI de Claude / RAPTOR...)
+    # deben llegar a los subprocesos sin reiniciar el backend.
+    return {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
 
 
 def _fmt(command: str, target: str) -> str:
@@ -89,7 +95,7 @@ async def _run_shell(command: str, cwd: str, timeout: int, stream_path=None):
 async def _run_python(script: str, args, cwd: str, timeout: int, stream_path=None):
     proc = await asyncio.create_subprocess_exec(
         sys.executable, script, *args,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, cwd=cwd, env=SUBPROCESS_ENV)
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, cwd=cwd, env=_subprocess_env())
     if stream_path:
         return await _drain_and_stream(proc, timeout, stream_path)
     return await _wait(proc, timeout)

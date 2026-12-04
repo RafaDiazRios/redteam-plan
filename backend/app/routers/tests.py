@@ -52,7 +52,8 @@ async def autofix(test_id: int, background: BackgroundTasks, db: AsyncSession = 
         raise HTTPException(status_code=400, detail="La prueba no tiene artefacto ni comando que reparar")
     if not get_claude_service().available():
         raise HTTPException(status_code=400,
-                            detail="La IA no esta configurada: define ANTHROPIC_API_KEY y reinicia la app")
+                            detail="La IA no esta configurada: abre Ajustes (icono de engranaje) "
+                                   "y guarda un inference endpoint o una clave de Anthropic")
     if not autofix_service.try_acquire(test_id):
         raise HTTPException(status_code=409, detail="Ya hay una reparacion con IA en curso para esta prueba")
     background.add_task(autofix_service.run_autofix, test_id)

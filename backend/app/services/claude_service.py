@@ -112,3 +112,13 @@ def get_claude_service() -> ClaudeService:
     if _instance is None:
         _instance = ClaudeService()
     return _instance
+
+
+def reload_claude_service() -> ClaudeService:
+    """Reconstruye el cliente leyendo os.environ de nuevo (ajustes en caliente).
+
+    Lo llama el router de settings tras actualizar el .env: no hace falta
+    reiniciar el backend para cambiar de endpoint, modelo o clave."""
+    global _instance
+    _instance = ClaudeService()
+    return _instance

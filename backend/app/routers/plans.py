@@ -65,8 +65,8 @@ async def generate(req: PlanGenerateRequest, db: AsyncSession = Depends(get_db))
             raise HTTPException(status_code=422, detail="el perfil objetivo necesita un objetivo de testeo")
         if not get_claude_service().available():
             raise HTTPException(status_code=400,
-                                detail="el perfil objetivo necesita IA: define AI_BASE_URL + AI_API_KEY + AI_MODEL "
-                                       "(inference endpoint) o ANTHROPIC_API_KEY, y reinicia la app")
+                                detail="el perfil objetivo necesita IA: abre Ajustes (icono de engranaje) "
+                                       "y guarda un inference endpoint o una clave de Anthropic")
         roe = objective_service.normalize_roe(req.roe)
         if not roe["scope_hosts"]:
             # defecto: el target del plan; el alcance se puede editar despues
@@ -171,8 +171,8 @@ async def autopilot(plan_id: int, background: BackgroundTasks, db: AsyncSession 
         raise HTTPException(status_code=409, detail="El plan ya se esta ejecutando")
     if not get_claude_service().available():
         raise HTTPException(status_code=400,
-                            detail="La IA no esta configurada: define AI_BASE_URL + AI_API_KEY + AI_MODEL "
-                                   "(inference endpoint) o ANTHROPIC_API_KEY, y reinicia la app")
+                            detail="La IA no esta configurada: abre Ajustes (icono de engranaje) "
+                                   "y guarda un inference endpoint o una clave de Anthropic")
     if not autopilot_service.try_acquire(plan_id):
         raise HTTPException(status_code=409, detail="El autopilot ya esta en marcha para este plan")
     background.add_task(autopilot_service.run_autopilot, plan_id)
@@ -212,8 +212,8 @@ async def start_objective(plan_id: int, background: BackgroundTasks,
         raise HTTPException(status_code=409, detail="El plan ya se esta ejecutando")
     if not get_claude_service().available():
         raise HTTPException(status_code=400,
-                            detail="La IA no esta configurada: define AI_BASE_URL + AI_API_KEY + AI_MODEL "
-                                   "(inference endpoint) o ANTHROPIC_API_KEY, y reinicia la app")
+                            detail="La IA no esta configurada: abre Ajustes (icono de engranaje) "
+                                   "y guarda un inference endpoint o una clave de Anthropic")
     if not (plan.objective or "").strip():
         raise HTTPException(status_code=422, detail="este plan no tiene objetivo definido")
     roe = objective_service.normalize_roe(plan.roe)

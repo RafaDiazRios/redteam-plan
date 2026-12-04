@@ -22,3 +22,10 @@ code, pre {
 ::-webkit-scrollbar-thumb {
   @apply bg-gray-700 rounded;
 }
+
+/* Consola IA (panel derecho de 1/4 de pantalla): reserva su espacio en desktop */
+@media (min-width: 1024px) {
+  .ai-console-open {
+    padding-right: max(25vw, 340px);
+  }
+}

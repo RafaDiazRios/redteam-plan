@@ -513,9 +513,33 @@ function PlanDetail() {
   tests.forEach((x) => { (byPhase[x.phase] = byPhase[x.phase] || []).push(x); });
   const reportTest = tests.find((x) => x.artifact_type === 'final_report' && x.results_json && x.results_json.report);
   const running = plan.status === 'running';
+  // consola IA (panel derecho): visible si hay una prueba en consola o la IA está trabajando
+  const aiActiveAny = objActive || apActive || fixActive;
+  const panelVisible = !!streamTest || aiActiveAny;
+  let aiCtx = null;
+  if (objActive) {
+    const stage = obj.data && obj.data.stage;
+    const cur = (obj.data && obj.data.current) || {};
+    aiCtx = {
+      label: stage === 'executing' ? t('plan.aiExecuting')
+        : stage === 'awaiting_approval' ? t('plan.aiApproval')
+          : stage === 'budget_wait' ? t('plan.aiWait') : t('plan.aiThinking'),
+      command: cur.command || null,
+      thought: cur.thought || null,
+    };
+  } else if (apActive) {
+    const cur = apProg.data && apProg.data.current;
+    aiCtx = {
+      label: cur && cur.stage === 'autofix' ? t('plan.aiFixing') : t('plan.aiRunning'),
+      command: null,
+      thought: cur ? `#${cur.order} ${cur.title}` : null,
+    };
+  } else if (fixActive) {
+    aiCtx = { label: t('plan.aiFixing'), command: null, thought: `#${fixProg.order} ${fixProg.title}` };
+  }
 
   return (
-    <div>
+    <div className={panelVisible && consoleOpen ? 'ai-console-open' : ''}>
       <button onClick={() => navigate('/')} className="inline-flex items-center gap-2 text-sm text-gray-500 hover:text-white mb-4">
         <ArrowLeft size={15} /> {t('plan.back')}
       </button>
@@ -917,37 +941,48 @@ function PlanDetail() {
         </div>
       )}
 
-      {/* espaciador: deja ver el final de la lista con la consola abierta */}
-      {streamTest && <div style={{ height: consoleOpen ? '38vh' : 46 }} aria-hidden="true" />}
-
-      {/* consola en vivo (split-screen inferior) */}
-      {streamTest && (
-        <div className="fixed bottom-0 left-0 right-0 z-40 border-t-2 border-red-600/60 bg-black/95 shadow-2xl">
-          <div className="max-w-6xl mx-auto px-4">
-            <div className="flex items-center gap-2 py-2 border-b border-gray-800">
-              <Terminal size={13} className="text-red-400 shrink-0" />
-              <span className="text-[11px] text-gray-400 font-mono truncate flex-1">
-                #{streamTest.order} · {streamTest.title} · {streamTest.tool}
-              </span>
-              <StatusBadge status={streamTest.status} lang={lang} />
-              {streamTest.status === 'running'
-                ? <Loader2 size={13} className="animate-spin text-red-400 shrink-0" />
-                : (
-                  <button onClick={closeConsole} title={t('plan.consoleClose')}
-                    className="text-gray-600 hover:text-gray-300 p-0.5"><X size={14} /></button>
-                )}
-              <button onClick={() => setConsoleOpen(!consoleOpen)}
-                className="text-gray-600 hover:text-gray-300 p-0.5">
-                {consoleOpen ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
-              </button>
-            </div>
-            {consoleOpen && (
-              <pre ref={consoleRef}
-                className="h-[32vh] py-3 text-[11px] leading-relaxed text-green-300 font-mono whitespace-pre-wrap overflow-y-auto">
-                {streamOut || t('plan.consoleWait')}
-              </pre>
-            )}
+      {/* consola IA: panel derecho fijo (1/4 de pantalla) — qué hace la IA, su código y la salida en vivo */}
+      {panelVisible && (
+        <div className={`fixed top-14 right-0 z-40 w-full sm:w-[380px] lg:w-1/4 lg:min-w-[340px] border-l-2 border-red-600/60 bg-black/95 shadow-2xl flex flex-col ${consoleOpen ? 'bottom-0' : ''}`}>
+          <div className="flex items-center gap-2 px-3 py-2 border-b border-gray-800 shrink-0">
+            <Terminal size={13} className="text-red-400 shrink-0" />
+            <span className="text-[11px] text-gray-400 font-mono truncate flex-1">
+              {streamTest ? `#${streamTest.order} · ${streamTest.title} · ${streamTest.tool}` : t('plan.aiConsole')}
+            </span>
+            {streamTest && <StatusBadge status={streamTest.status} lang={lang} />}
+            {(aiActiveAny || (streamTest && streamTest.status === 'running'))
+              ? <Loader2 size={13} className="animate-spin text-red-400 shrink-0" />
+              : (
+                <button onClick={closeConsole} title={t('plan.consoleClose')}
+                  className="text-gray-600 hover:text-gray-300 p-0.5"><X size={14} /></button>
+              )}
+            <button onClick={() => setConsoleOpen(!consoleOpen)}
+              className="text-gray-600 hover:text-gray-300 p-0.5">
+              {consoleOpen ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+            </button>
           </div>
+          {consoleOpen && (
+            <>
+              {aiCtx && (
+                <div className="border-b border-purple-500/30 bg-purple-500/5 px-3 py-2 shrink-0">
+                  <p className="text-[10px] uppercase tracking-wide text-purple-400/80">{t('plan.aiWhat')}</p>
+                  <p className="text-xs text-purple-200 mt-0.5">{aiCtx.label}</p>
+                  {aiCtx.command && (
+                    <code className="block mt-1 text-[11px] text-green-300/90 bg-black/60 rounded px-2 py-1 break-all whitespace-pre-wrap">
+                      {aiCtx.command}
+                    </code>
+                  )}
+                  {aiCtx.thought && (
+                    <p className="mt-1 text-[11px] text-gray-500 italic">{aiCtx.thought}</p>
+                  )}
+                </div>
+              )}
+              <pre ref={consoleRef}
+                className="flex-1 px-3 py-3 text-[11px] leading-relaxed text-green-300 font-mono whitespace-pre-wrap overflow-y-auto">
+                {streamOut || t(streamTest ? 'plan.consoleWait' : 'plan.aiIdle')}
+              </pre>
+            </>
+          )}
         </div>
       )}
     </div>

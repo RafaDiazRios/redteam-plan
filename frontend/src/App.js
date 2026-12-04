@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom';
 import {
-  BarChart3, Boxes, ChevronRight, ClipboardList, Globe, Menu, Shield, X, Zap, AlertTriangle,
+  BarChart3, Boxes, ChevronRight, ClipboardList, Globe, Menu, Settings, Shield, X, Zap, AlertTriangle,
 } from 'lucide-react';
 import { AppContext, API_BASE } from './context';
 import { useTranslation } from './i18n/translations';
@@ -9,6 +9,7 @@ import Plans from './pages/Plans';
 import PlanDetail from './pages/PlanDetail';
 import Artefacts from './pages/Artifacts';
 import Results from './pages/Results';
+import SettingsPage from './pages/Settings';
 
 function Sidebar({ isOpen, onClose, lang }) {
   const { t } = useTranslation(lang);
@@ -17,6 +18,7 @@ function Sidebar({ isOpen, onClose, lang }) {
     { path: '/', icon: ClipboardList, label: t('nav.plans') },
     { path: '/artifacts', icon: Boxes, label: t('nav.artifacts') },
     { path: '/results', icon: BarChart3, label: t('nav.results') },
+    { path: '/settings', icon: Settings, label: t('nav.settings') },
   ];
 
   return (
@@ -108,6 +110,7 @@ function App() {
                 <Route path="/plans/:id" element={<PlanDetail />} />
                 <Route path="/artifacts" element={<Artefacts />} />
                 <Route path="/results" element={<Results />} />
+                <Route path="/settings" element={<SettingsPage />} />
               </Routes>
             </div>
           </main>
