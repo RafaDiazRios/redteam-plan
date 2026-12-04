@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Terminal } from 'lucide-react';
+import { useApp } from './context';
 import { useTranslation } from './i18n/translations';
 
 const BADGES = {
@@ -80,25 +81,53 @@ export function PageHeader({ icon: Icon, title, subtitle, actions }) {
   );
 }
 
+// Mini-renderizador Markdown compartido (títulos, listas y negritas), sin dependencias.
+function MdLine({ line }) {
+  const parts = line.split(/\*\*(.+?)\*\*/g);
+  return <p className="whitespace-pre-wrap">{parts.map((part, i) => (i % 2 === 1 ? <strong key={i}>{part}</strong> : part))}</p>;
+}
+
+export function Markdown({ text = '' }) {
+  return (
+    <div className="space-y-1">
+      {String(text).split('\n').map((line, i) => {
+        if (line.startsWith('### ') || line.startsWith('## ')) {
+          return <p key={i} className="font-bold text-sm mt-2">{line.replace(/^#+\s/, '')}</p>;
+        }
+        if (line.startsWith('- ')) {
+          return <div key={i} className="flex gap-2"><span className="text-gray-600">•</span><div className="flex-1"><MdLine line={line.slice(2)} /></div></div>;
+        }
+        if (/^\d+\.\s/.test(line)) {
+          return <div key={i} className="flex gap-2"><span className="text-red-400 font-bold">{line.match(/^\d+/)[0]}.</span><div className="flex-1"><MdLine line={line.replace(/^\d+\.\s*/, '')} /></div></div>;
+        }
+        if (line.trim() === '') return <div key={i} className="h-1" />;
+        return <MdLine key={i} line={line} />;
+      })}
+    </div>
+  );
+}
+
 export function AIEngineChip({ t }) {
+  const { apiBase } = useApp();
   const [info, setInfo] = useState(null);
   useEffect(() => {
     let cancelled = false;
-    fetch('http://localhost:8000/api/settings/ai')
+    const load = () => fetch(`${apiBase}/api/settings/ai`)
       .then((r) => (r.ok ? r.json() : null))
-      .then((j) => {
-        if (!cancelled) setInfo(j ?? { ai_available: false, provider: '-', model: '-' });
-      })
-      .catch(() => {
-        if (!cancelled) setInfo({ ai_available: false, provider: '-', model: '-' });
-      });
-    return () => { cancelled = true; };
-  }, []);
+      .then((j) => { if (!cancelled) setInfo(j ?? { ai_available: false, provider: '-', model: '-' }); })
+      .catch(() => { if (!cancelled) setInfo({ ai_available: false, provider: '-', model: '-' }); });
+    load();
+    const interval = setInterval(load, 30000);
+    window.addEventListener('focus', load);
+    return () => { cancelled = true; clearInterval(interval); window.removeEventListener('focus', load); };
+  }, [apiBase]);
   if (!info) return null;
   const label = info.ai_available ? t('header.aiOn') : t('header.aiOff');
-  const model = info.model ? ` · ${info.model}` : '';
+  const fullModel = info.model || '';
+  const shortModel = fullModel.split('/').pop().replace(/\.gguf$/i, '');
+  const model = shortModel ? ` · ${shortModel.length > 24 ? `${shortModel.slice(0, 24)}…` : shortModel}` : '';
   return (
-    <Chip tone={info.ai_available ? 'green' : 'red'} title={`${t('header.aiEngine')}: ${label}${model}`}>
+    <Chip tone={info.ai_available ? 'green' : 'red'} title={`${t('header.aiEngine')}: ${label} · ${fullModel}`}>
       <Terminal size={11} /> {label}{model}
     </Chip>
   );

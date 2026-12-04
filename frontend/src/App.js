@@ -6,6 +6,7 @@ import {
 import { AppContext, API_BASE } from './context';
 import { useTranslation } from './i18n/translations';
 import { AIEngineChip } from './components';
+import Copilot from './Copilot';
 import Plans from './pages/Plans';
 import PlanDetail from './pages/PlanDetail';
 import Artefacts from './pages/Artifacts';
@@ -117,6 +118,7 @@ function App() {
               </Routes>
             </div>
           </main>
+          <Copilot />
         </div>
       </Router>
     </AppContext.Provider>

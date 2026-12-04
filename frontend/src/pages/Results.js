@@ -5,43 +5,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context';
 import { useTranslation } from '../i18n/translations';
-import { Chip, ErrorNote, PageHeader, ProgressBar, StatusBadge } from '../components';
-
-// Mini-renderizador Markdown (títulos, listas, negritas) — sin dependencias
-function MdLine({ line }) {
-  const parts = line.split(/\*\*(.+?)\*\*/g);
-  return <p className="whitespace-pre-wrap">{parts.map((part, i) => (i % 2 === 1 ? <strong key={i}>{part}</strong> : part))}</p>;
-}
-
-function Markdown({ text = '' }) {
-  return (
-    <div className="space-y-1">
-      {String(text).split('\n').map((line, i) => {
-        if (line.startsWith('### ') || line.startsWith('## ')) {
-          return <p key={i} className="font-bold text-sm mt-2">{line.replace(/^#+\s/, '')}</p>;
-        }
-        if (line.startsWith('- ')) {
-          return (
-            <div key={i} className="flex gap-2">
-              <span className="text-gray-600">•</span>
-              <div className="flex-1"><MdLine line={line.slice(2)} /></div>
-            </div>
-          );
-        }
-        if (/^\d+\.\s/.test(line)) {
-          return (
-            <div key={i} className="flex gap-2">
-              <span className="text-red-400 font-bold">{line.match(/^\d+/)[0]}.</span>
-              <div className="flex-1"><MdLine line={line.replace(/^\d+\.\s*/, '')} /></div>
-            </div>
-          );
-        }
-        if (line.trim() === '') return <div key={i} className="h-1" />;
-        return <MdLine key={i} line={line} />;
-      })}
-    </div>
-  );
-}
+import { Chip, ErrorNote, Markdown, PageHeader, ProgressBar, StatusBadge } from '../components';
 
 function Results() {
   const { lang, apiBase } = useApp();

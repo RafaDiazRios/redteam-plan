@@ -8,6 +8,7 @@ App ligera **reciclada de [RedTeam Forge](https://github.com/RafaDiazRios/redtea
 2. **Artefactos** — cada prueba que necesita tooling propio recibe un script Python (solo stdlib, sin dependencias) generado en `artifacts/plan_<id>/`: cabeceras HTTP, port scanner, banner grabbing, dir buster, análisis TLS/SSL, sondeo de errores SQL e informe final. Con clave de IA, los tipos desconocidos (o "Regenerar" en una prueba) se generan con Claude, con caída automática a plantilla.
 3. **Ejecución seamless** — un solo botón (`Ejecutar todo`) lanza todas las pruebas en orden, en segundo plano: la UI hace polling y muestra estado por prueba (pendiente / ejecutando / PASÓ / FALLÓ), duración, salida y resultados estructurados. Al terminar, `final_report` deja un **informe HTML** en `results/plan_<id>/informe.html` (visible desde el detalle del plan).
 4. **Resultados + Companion** — página *Resultados* con todo lo que encontraron los artefactos (salida, JSON, errores, hallazgos consolidados y exportación) y un **Companion** que analiza los resultados y hace estrategia contigo: *briefing* inicial (estado, hallazgos, prioridades) + chat. Sin clave funciona igual (**analista local determinista**); con `ANTHROPIC_API_KEY` responde Claude.
+5. **Copiloto IA global** — disponible en todas las secciones mediante el botón flotante o **Ctrl+K**. Detecta la página y el plan activo, mantiene la conversación al navegar, resume resultados reales y propone próximos pasos. Sus botones abren el plan, resultados, artefactos o ajustes; nunca ejecuta pruebas automáticamente. El historial global se guarda solo en el navegador y puede reiniciarse desde el panel.
 
 Las pruebas son **pasivas / de bajo impacto** y van dirigidas al objetivo que introduzcas (comprueba que está dentro de tu alcance autorizado). No se instala nada ni se modifica el sistema.
 
@@ -36,7 +37,9 @@ Sin configuración adicional todo funciona en modo 100% local. Si exportas `ANTH
 
 ## IA: Anthropic o inference endpoints
 
-Tres funciones usan IA: el **Companion** (briefing/chat), el **autofix** (botón 🔧: la IA revisa una prueba fallida y la reejecuta hasta que pase, máx. 3 intentos) y el **Autopilot IA** (ejecuta el plan entero y repara cada fallo automáticamente, sin pedir confirmación). Sin clave todo sigue funcionando en modo local y esas funciones se desactivan con un aviso.
+El **Copiloto global**, el **Companion** (briefing/chat), el **autofix** (botón 🔧: la IA revisa una prueba fallida y la reejecuta hasta que pase, máx. 3 intentos) y el **Autopilot IA** usan el motor configurado. Copiloto y Companion conservan un respaldo local determinista; las funciones de reparación/ejecución autónoma se desactivan con un aviso si no hay IA.
+
+La ventana del Copiloto se puede **mover arrastrando su cabecera** y **redimensionar desde la esquina inferior derecha** (también con las flechas del teclado sobre el control de tamaño). Su posición y dimensiones se guardan en `localStorage`; el botón de restaurar devuelve la disposición inicial sin borrar la conversación.
 
 Por defecto usa **Anthropic**: `ANTHROPIC_API_KEY` (+ `CLAUDE_MODEL`, opcional). Para cualquier **inference endpoint OpenAI-compatible** — Hugging Face Inference Endpoints, OpenRouter, Groq, Together, Ollama, vLLM…:
 
@@ -91,14 +94,15 @@ Requiere IA configurada (ver arriba). Endpoints: `POST/GET /api/plans/{id}/objec
 | GET | `/api/artifacts?plan_id=` · `/{id}` | Lista / código fuente |
 | GET | `/api/companion/briefing/{id}` · `/history/{id}` | Briefing y conversación del Companion |
 | POST | `/api/companion/chat` | Habla con el Companion sobre los resultados |
+| POST | `/api/copilot/chat` | Chat global con página, plan, historial y acciones de navegación |
 | GET | `/api/health` | Estado + proveedor/modelo de IA activo |
 | — | `/results/...` | Informes HTML, streams en vivo y progreso (ficheros estáticos) |
 
 ## Estructura
 
 ```
-backend/  FastAPI: routers (plans, tests, artifacts, companion) + servicios (planner, artifact, executor, claude, companion)
-frontend/ React + Tailwind: Plans, PlanDetail, Artefacts (bilingüe ES/EN)
+backend/  FastAPI: routers (plans, tests, artifacts, companion, copilot) + servicios
+frontend/ React + Tailwind: Plans, PlanDetail, Artefacts, Results, Copilot (bilingüe ES/EN)
 ```
 
 ## Windows sin ser detectado (perfil "Sigiloso")

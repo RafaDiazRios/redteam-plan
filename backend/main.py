@@ -23,7 +23,7 @@ except ImportError:
 
 from app.config import settings
 from app.models.database import init_db
-from app.routers import companion, plans, tests, artifacts, settings as settings_router
+from app.routers import companion, copilot, plans, tests, artifacts, settings as settings_router
 from app.services.claude_service import get_claude_service
 
 
@@ -59,6 +59,7 @@ app.include_router(plans.router)
 app.include_router(tests.router)
 app.include_router(artifacts.router)
 app.include_router(companion.router)
+app.include_router(copilot.router)
 app.include_router(settings_router.router)
 
 # Informes HTML y resultados (results/plan_<id>/informe.html)

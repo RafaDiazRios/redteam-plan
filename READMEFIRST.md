@@ -41,6 +41,17 @@ cd frontend && npm start
 3. **Ejecución seamless** — `Ejecutar todo` lanza pruebas en orden, segundo plano, polling en vivo. Estado por prueba (pendiente/ejecutando/PASÓ/FALLÓ), duración, salida, JSON estructurado. Al terminar, `final_report` deja **informe HTML** en `results/plan_<id>/informe.html`.
 4. **Resultados + Companion** — página Resultados con salida/JSON/errores, hallazgos consolidados, export JSON, PDF e informe HTML. El **Companion** analiza los resultados reales y hace estrategia contigo: briefing (estado, hallazgos, prioridades) + chat. Sin clave = analista local determinista; con clave = Claude.
 
+## 3a. Copiloto IA global
+
+El botón flotante **Copiloto IA** (o **Ctrl+K**) está disponible en Planes, Detalle, Artefactos, Resultados y Ajustes. La conversación se mantiene al cambiar de sección y el selector permite elegir el plan que quieres comentar.
+
+- Resume progreso, resultados y hallazgos reales; explica fallos y propone próximos pasos.
+- Ofrece acciones para abrir la ficha del plan, resultados, artefactos o ajustes.
+- Usa el motor IA configurado en Ajustes y cae al analista local si no está disponible.
+- Guarda el historial global únicamente en `localStorage` del navegador; el botón de reinicio lo borra.
+- Se mueve arrastrando la cabecera y cambia de tamaño desde la esquina inferior derecha. Posición y dimensiones se conservan en el navegador; el botón de restaurar recupera la disposición inicial.
+- No ejecuta pruebas ni cambia ajustes: esas acciones siguen bajo control del usuario.
+
 ## 3b. Perfil "Sigiloso" (low & slow) — para no ser detectado
 
 Diseñado para objetivos con EDR/AV, SIEM, NIDS o SOC:
