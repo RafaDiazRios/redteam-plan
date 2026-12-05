@@ -1,16 +1,19 @@
 """Copiloto global con contexto de página y datos reales de la aplicación.
 
 El historial global vive en el navegador. Cada petición consulta la BD de nuevo;
-el copiloto propone navegación y próximos pasos, pero nunca ejecuta pruebas.
+el copiloto propone navegación, próximos pasos y valores para rellenar campos
+(del plan y de sus pruebas/artefactos), pero nunca ejecuta pruebas.
 """
 import json
 import logging
+import re
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from app.models.database import Artifact, Plan, TestItem
 from app.services import companion_service
+from app.services.artifact_templates import TEMPLATE_BODIES
 from app.services.claude_service import get_claude_service
 
 logger = logging.getLogger(__name__)
@@ -24,6 +27,25 @@ Never invent findings, execution status or actions performed. You can explain
 the UI and suggest next steps, but you cannot execute tests or change settings.
 If information is missing, say which screen or test can provide it. Finish with
 a clear, safe next step that respects authorization, scope and rules of engagement.
+
+When the user asks you to prepare, draft or fill fields, ALSO append ONE final
+fenced block:
+```fills
+{"plan": {"name": "...", "target": "...", "scope": "...", "methodology": "PTES",
+          "depth": "standard", "profile": "stealth", "use_ai": false,
+          "objective": "...", "roeScope": "...", "roeTiers": "012",
+          "roeTimeout": 300, "roeConn": 24, "roeGap": 2, "roeWindow": "02:00-05:00"},
+ "tests": [{"order": 3, "command": "nmap -p- {target}", "title": "...",
+            "artifact_type": "port_scanner"}]}
+```
+"plan" targets the creation form: include ONLY fields the user asked for.
+methodology: PTES | OSSTMM | OWASP WSTG | Custom; depth: quick | standard |
+full; profile: normal | stealth | objective; if you fill objective or any roe*
+field you must also set profile "objective". In "tests", "order" MUST come from
+selected_plan.tests; set "command" only for kind "command" tests ({target} is
+the target placeholder), "title" renames the test and "artifact_type" must be
+one of selected_plan.artifact_types. The block is machine-read: no prose
+inside, only the LAST one counts. If nothing needs filling, omit the block.
 """
 
 
@@ -81,11 +103,15 @@ async def build_context(db, page: str, plan_id=None, language: str = "es") -> di
             "artifacts": artifact_counts.get(plan.id, 0),
         })
         selected["tests"] = [{
-            "id": test.id, "title": test.title, "status": test.status,
-            "tool": test.tool, "artifact_type": test.artifact_type,
+            "id": test.id, "order": test.order, "title": test.title,
+            "status": test.status, "tool": test.tool,
+            "artifact_type": test.artifact_type,
+            "kind": "command" if test.command else "artifact",
+            "command": (test.command or "")[:200],
         } for test in (await db.execute(
             select(TestItem).where(TestItem.plan_id == plan.id).order_by(TestItem.order)
         )).scalars().all()]
+        selected["artifact_types"] = sorted(TEMPLATE_BODIES)
 
     claude = get_claude_service()
     return {
@@ -135,6 +161,166 @@ def _suggestions(ctx, language="es"):
                 ["Review my AI configuration", "How do I enable RAPTOR?"])
     return (["Resume el estado general", "¿Qué plan necesita atención?", "Ayúdame a crear un plan"] if es else
             ["Summarise overall status", "Which plan needs attention?", "Help me create a plan"])
+
+
+# --------------------------------------------------- relleno de campos (fills)
+
+METHOD_OPTIONS = ("PTES", "OSSTMM", "OWASP WSTG", "Custom")
+DEPTH_OPTIONS = ("quick", "standard", "full")
+PROFILE_OPTIONS = ("normal", "stealth", "objective")
+ENUM_OPTIONS = {"methodology": METHOD_OPTIONS, "depth": DEPTH_OPTIONS, "profile": PROFILE_OPTIONS}
+ENUM_ALIASES = {
+    "methodology": {"wstg": "OWASP WSTG", "owasp": "OWASP WSTG", "ptes": "PTES",
+                    "osstmm": "OSSTMM", "custom": "Custom", "customizada": "Custom"},
+    "depth": {"rapido": "quick", "rápido": "quick", "estandar": "standard",
+              "estándar": "standard", "completo": "full"},
+    "profile": {"sigiloso": "stealth", "sigilosa": "stealth", "objetivo": "objective",
+                "normal": "normal", "stealth": "stealth"},
+}
+PLAN_TEXT_LIMITS = {
+    "name": 300, "target": 300, "scope": 4000, "objective": 4000,
+    "roeScope": 2000, "roeWindow": 100,
+}
+KEY_ALIASES = {
+    "name": "name", "nombre": "name", "titulo": "name", "título": "name",
+    "target": "target", "objetivo": "target", "ip": "target", "host": "target",
+    "dominio": "target",
+    "scope": "scope", "alcance": "scope",
+    "methodology": "methodology", "metodología": "methodology", "metodologia": "methodology",
+    "depth": "depth", "profundidad": "depth",
+    "profile": "profile", "perfil": "profile",
+}
+TEST_FILLS_MAX = 12
+FILLS_BLOCK_RE = re.compile(r"```fills\s*(\{.*?\})\s*```", re.DOTALL)
+LOCAL_PAIR_RE = re.compile(r"([A-Za-zÁÉÍÓÚÑáéíóúñ_]+)\s*[:=]\s*([^\n,;]+)")
+
+
+def _match_enum(value, options, field):
+    """Acepta variaciones de caja/acentos y alias habituales en español."""
+    if not isinstance(value, str):
+        return None
+    v = value.strip().casefold()
+    if not v:
+        return None
+    for option in options:
+        if v == option.casefold() or v in option.casefold():
+            return option
+    return ENUM_ALIASES.get(field, {}).get(v)
+
+
+def _clean_target(target: str) -> str:
+    """Misma limpieza que hace el endpoint al crear el plan (sin esquema ni / final)."""
+    target = target.strip()
+    for scheme in ("https://", "http://"):
+        if target.startswith(scheme):
+            target = target[len(scheme):]
+    return target.rstrip("/")
+
+
+def _sanitize_plan_fills(raw) -> dict:
+    """Whitelist estricta: solo claves conocidas, tipos correctos y longitudes acotadas."""
+    if not isinstance(raw, dict):
+        return {}
+    fills = {}
+    for key, limit in PLAN_TEXT_LIMITS.items():
+        value = raw.get(key)
+        if value not in (None, ""):
+            value = str(value).strip()
+            if value:
+                fills[key] = value[:limit]
+    if "target" in fills:
+        fills["target"] = _clean_target(fills["target"])
+        if not fills["target"]:
+            fills.pop("target")
+    for field, options in ENUM_OPTIONS.items():
+        if field in raw:
+            matched = _match_enum(raw.get(field), options, field)
+            if matched:
+                fills[field] = matched
+    if "use_ai" in raw and raw["use_ai"] not in (None, ""):
+        value = raw["use_ai"]
+        if isinstance(value, str):
+            fills["use_ai"] = value.strip().casefold() in ("true", "1", "yes", "si", "sí")
+        else:
+            fills["use_ai"] = bool(value)
+    if raw.get("roeTiers") not in (None, ""):
+        tiers = "".join(ch for ch in "".join(str(raw["roeTiers"]).split()) if ch in "0123")
+        if tiers:
+            fills["roeTiers"] = tiers[:4]
+    for key in ("roeTimeout", "roeConn", "roeGap"):
+        value = raw.get(key)
+        if value in (None, ""):
+            continue
+        try:
+            fills[key] = str(int(float(value)))
+        except (TypeError, ValueError):
+            continue
+    return fills
+
+
+async def _resolve_test_fills(db, raw, plan_id) -> list:
+    """Convierte las propuestas del modelo en cambios concretos sobre pruebas reales.
+
+    Cada entrada lleva el test_id real (vía test_id u order), el título (propuesto
+    o actual) y solo los campos válidos: command, title y artifact_type (siempre
+    uno de las plantillas conocidas). Las desconocidas se descartan."""
+    if plan_id is None or not isinstance(raw, list):
+        return []
+    tests = (await db.execute(
+        select(TestItem).where(TestItem.plan_id == plan_id).order_by(TestItem.order)
+    )).scalars().all()
+    by_id = {t.id: t for t in tests}
+    by_order = {t.order: t for t in tests}
+    resolved, seen = [], set()
+    for item in raw:
+        if len(resolved) >= TEST_FILLS_MAX:
+            break
+        if not isinstance(item, dict):
+            continue
+        test = by_id.get(item.get("test_id")) or by_order.get(item.get("order"))
+        if test is None or test.id in seen:
+            continue
+        entry = {"test_id": test.id, "order": test.order, "title": test.title}
+        if isinstance(item.get("title"), str) and item["title"].strip():
+            entry["title"] = item["title"].strip()[:300]
+        if isinstance(item.get("command"), str):
+            entry["command"] = item["command"][:4000]
+        artifact_type = item.get("artifact_type")
+        if isinstance(artifact_type, str) and artifact_type.strip() in TEMPLATE_BODIES:
+            entry["artifact_type"] = artifact_type.strip()
+        resolved.append(entry)
+        seen.add(test.id)
+    return resolved
+
+
+def _extract_fills(reply: str):
+    """Separa del texto el último bloque ```fills``` y devuelve (texto, json | None)."""
+    matches = FILLS_BLOCK_RE.findall(reply)
+    if not matches:
+        return reply.strip(), None
+    try:
+        raw = json.loads(matches[-1])
+    except (ValueError, TypeError):
+        return reply.strip(), None
+    if not isinstance(raw, dict):
+        return reply.strip(), None
+    clean = FILLS_BLOCK_RE.sub("", reply)
+    clean = re.sub(r"[ \t]+\n", "\n", clean)
+    clean = re.sub(r"\n{3,}", "\n\n", clean).strip()
+    return (clean or reply.strip()), raw
+
+
+def _local_fills(message: str):
+    """Respaldo sin IA: pares 'clave: valor' del mensaje (target, alcance, profundidad…)."""
+    found = {}
+    for key, value in LOCAL_PAIR_RE.findall(message or ""):
+        field = KEY_ALIASES.get(key.strip().casefold())
+        if field and value.strip():
+            found[field] = value.strip().strip("\"'`")
+    if not found:
+        return None
+    plan = _sanitize_plan_fills(found)
+    return {"plan": plan} if plan else None
 
 
 def _next_step(selected, es=True):
@@ -255,7 +441,7 @@ async def chat(db, message: str, page: str, plan_id=None, language="es", history
     ctx = await build_context(db, page or "/", plan_id, language)
     history = (history or [])[-12:]
     claude = get_claude_service()
-    reply, mode = None, "local"
+    reply, mode, fills = None, "local", None
     if claude.available():
         conversation = "\n".join(
             f"{turn['role']}: {turn['content'][:1200]}" for turn in history
@@ -264,7 +450,9 @@ async def chat(db, message: str, page: str, plan_id=None, language="es", history
             f"REQUESTED LANGUAGE: {'Spanish' if language == 'es' else 'English'}\n"
             f"CURRENT APPLICATION CONTEXT (JSON):\n{json.dumps(ctx, ensure_ascii=False, default=str)}\n\n"
             f"RECENT CONVERSATION:\n{conversation}\n\nUSER MESSAGE:\n{message}\n\n"
-            "Answer the user using current data. Add relevant UI guidance and a practical next step."
+            "Answer the user using current data. Add relevant UI guidance and a practical next step. "
+            "If the user asks you to prepare or fill fields, also append the final ```fills``` block "
+            "described in your instructions."
         )
         try:
             reply = await claude.chat(prompt, system=COPILOT_SYSTEM, max_tokens=1400)
@@ -274,9 +462,23 @@ async def chat(db, message: str, page: str, plan_id=None, language="es", history
     if not reply or not reply.strip():
         reply = local_reply(ctx, message, language)
         mode = "local"
+    if mode == "ai":
+        reply, raw_fills = _extract_fills(reply)
+        if isinstance(raw_fills, dict):
+            plan_fills = _sanitize_plan_fills(raw_fills.get("plan"))
+            test_fills = await _resolve_test_fills(db, raw_fills.get("tests"), plan_id)
+            if plan_fills or test_fills:
+                fills = {}
+                if plan_fills:
+                    fills["plan"] = plan_fills
+                if test_fills:
+                    fills["tests"] = test_fills
+                    fills["plan_id"] = plan_id
+    else:
+        fills = _local_fills(message)
     selected = ctx.get("selected_plan")
     return {
-        "reply": reply.strip(), "mode": mode,
+        "reply": reply.strip(), "mode": mode, "fills": fills,
         "actions": _actions(ctx, language), "suggestions": _suggestions(ctx, language),
         "context": {"page": ctx["page"], "plan_id": selected["plan"]["id"] if selected else None,
                     "plan_name": selected["plan"]["nombre"] if selected else None},

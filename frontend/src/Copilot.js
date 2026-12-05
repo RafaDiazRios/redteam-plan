@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  ArrowRight, Bot, ChevronDown, Loader2, Maximize2, MessageCircle, Move, RotateCcw, Send, Sparkles, X,
+  ArrowRight, Bot, Check, ChevronDown, Loader2, Maximize2, MessageCircle, Move, RotateCcw, Send,
+  Sparkles, Wand2, X,
 } from 'lucide-react';
 import { useApp } from './context';
 import { useTranslation } from './i18n/translations';
@@ -12,6 +13,10 @@ const GEOMETRY_KEY = `${STORAGE_KEY}:geometry`;
 const PANEL_MARGIN = 12;
 const DEFAULT_WIDTH = 400;
 const DEFAULT_HEIGHT = 640;
+const FILL_EVENT = 'redteam:copilot:fill';
+const REFRESH_EVENT = 'redteam:copilot:refresh';
+const PLAN_FILL_KEYS = ['name', 'target', 'scope', 'methodology', 'depth', 'profile', 'use_ai',
+  'objective', 'roeScope', 'roeTiers', 'roeTimeout', 'roeConn', 'roeGap', 'roeWindow'];
 
 function viewportSize() {
   return { width: window.innerWidth || 1024, height: window.innerHeight || 768 };
@@ -103,6 +108,7 @@ export default function Copilot() {
   const [thinking, setThinking] = useState(false);
   const [mode, setMode] = useState('');
   const [suggestions, setSuggestions] = useState([]);
+  const [applyingFill, setApplyingFill] = useState(null); // id del mensaje cuyo relleno se aplica
   const endRef = useRef(null);
   const inputRef = useRef(null);
   const panelRef = useRef(null);
@@ -245,6 +251,61 @@ export default function Copilot() {
 
   const resetLayout = () => setGeometry(defaultGeometry());
 
+  // --- relleno de campos propuesto por el copiloto (plan y pruebas/artefactos) ---
+  const applyPlanFill = (fills) => {
+    if (!fills || !fills.plan) return;
+    const detail = {};
+    PLAN_FILL_KEYS.forEach((key) => { if (key in fills.plan) detail[key] = fills.plan[key]; });
+    if (!Object.keys(detail).length) return;
+    const dispatch = () => window.dispatchEvent(new CustomEvent(FILL_EVENT, { detail }));
+    if (currentPage === 'plans') dispatch();
+    else { navigate('/'); window.setTimeout(dispatch, 450); }
+  };
+
+  const applyOneTestFill = async (entry) => {
+    try {
+      if (entry.command != null || entry.title) {
+        const body = {};
+        if (entry.command != null) body.command = entry.command;
+        if (entry.title) body.title = entry.title;
+        const res = await fetch(`${apiBase}/api/tests/${entry.test_id}`, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        });
+        if (!res.ok) return false;
+      }
+      if (entry.artifact_type) {
+        const res = await fetch(`${apiBase}/api/tests/${entry.test_id}/regenerate`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ artifact_type: entry.artifact_type, use_ai: false }),
+        });
+        if (!res.ok) return false;
+      }
+      return true;
+    } catch (err) {
+      return false;
+    }
+  };
+
+  const applyTestFills = async (message) => {
+    const fills = message && message.fills;
+    if (!fills || !Array.isArray(fills.tests) || !fills.tests.length || applyingFill) return;
+    setApplyingFill(message.id);
+    const results = await Promise.all(fills.tests.map((entry) => applyOneTestFill(entry)));
+    const ok = results.every(Boolean);
+    setApplyingFill(null);
+    setMessages((items) => items.map((m) => (m.id === message.id && m.fills
+      ? { ...m, fills: { ...m.fills, applied: ok } } : m)));
+    if (!ok) {
+      setMessages((items) => [...items, {
+        id: `f-${Date.now()}`, role: 'assistant', error: true, content: t('copilot.fillError'),
+      }]);
+      return;
+    }
+    const dispatch = () => window.dispatchEvent(new CustomEvent(REFRESH_EVENT));
+    if (currentPage === 'plan') dispatch();
+    else if (fills.plan_id) { navigate(`/plans/${fills.plan_id}`); window.setTimeout(dispatch, 450); }
+  };
+
   const send = async (preset = '') => {
     const content = String(preset || input).trim();
     if (!content || thinking) return;
@@ -266,8 +327,10 @@ export default function Copilot() {
       const out = await res.json();
       if (!res.ok) throw new Error(out.detail || t('common.error'));
       const actions = Array.isArray(out.actions) ? out.actions.filter((a) => a && typeof a.path === 'string' && a.path.startsWith('/')) : [];
+      const fills = (out.fills && (out.fills.plan || (Array.isArray(out.fills.tests) && out.fills.tests.length)))
+        ? out.fills : null;
       setMessages((items) => [...items, {
-        id: `a-${Date.now()}`, role: 'assistant', content: out.reply, actions,
+        id: `a-${Date.now()}`, role: 'assistant', content: out.reply, actions, fills,
       }]);
       setMode(out.mode || 'local');
       setSuggestions(Array.isArray(out.suggestions) ? out.suggestions.slice(0, 3) : []);
@@ -379,6 +442,27 @@ export default function Copilot() {
                       {action.label}<ArrowRight size={11} />
                     </button>
                   ))}
+                </div>
+              )}
+              {message.fills && (message.fills.plan || (Array.isArray(message.fills.tests) && message.fills.tests.length > 0)) && (
+                <div className="mt-3 flex flex-wrap gap-1.5 border-t border-gray-800 pt-2.5">
+                  {message.fills.plan && (
+                    <button type="button" onClick={() => applyPlanFill(message.fills)} title={t('copilot.fillPlan')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-purple-500/40 bg-purple-600/20 px-2 py-1.5 text-[11px] font-medium text-purple-200 transition hover:bg-purple-600/30">
+                      <Wand2 size={11} />{t('copilot.fillPlan')}
+                    </button>
+                  )}
+                  {Array.isArray(message.fills.tests) && message.fills.tests.length > 0 && (
+                    <button type="button" onClick={() => applyTestFills(message)} title={t('copilot.fillTests')}
+                      disabled={applyingFill === message.id || !!message.fills.applied}
+                      className="inline-flex items-center gap-1 rounded-lg border border-purple-500/40 bg-purple-600/20 px-2 py-1.5 text-[11px] font-medium text-purple-200 transition hover:bg-purple-600/30 disabled:cursor-not-allowed disabled:opacity-40">
+                      {message.fills.applied ? <Check size={11} />
+                        : (applyingFill === message.id ? <Loader2 size={11} className="animate-spin" /> : <Wand2 size={11} />)}
+                      {message.fills.applied
+                        ? t('copilot.filled')
+                        : `${t('copilot.fillTests')} (${message.fills.tests.length})`}
+                    </button>
+                  )}
                 </div>
               )}
             </div>

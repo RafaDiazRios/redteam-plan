@@ -74,6 +74,13 @@ function PlanDetail() {
 
   useEffect(() => { loadData(); }, [loadData]);
 
+  // El copiloto puede editar pruebas/artefactos: recarga cuando avisa ('redteam:copilot:refresh')
+  useEffect(() => {
+    const handler = () => { loadData(); };
+    window.addEventListener('redteam:copilot:refresh', handler);
+    return () => window.removeEventListener('redteam:copilot:refresh', handler);
+  }, [loadData]);
+
   useEffect(() => {
     fetch(`${apiBase}/api/health`).then((r) => r.json()).then((h) => {
       setAiAvailable(!!h.ai_available);

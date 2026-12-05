@@ -51,6 +51,17 @@ export default function Plans() {
     fetch(`${apiBase}/api/health`).then((r) => r.json()).then((h) => setAiAvailable(!!h.ai_available)).catch(() => {});
   }, [apiBase]);
 
+  // El copiloto puede rellenar este formulario: evento 'redteam:copilot:fill'
+  useEffect(() => {
+    const handler = (event) => {
+      if (!event.detail || typeof event.detail !== 'object') return;
+      setForm((f) => ({ ...f, ...event.detail }));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    window.addEventListener('redteam:copilot:fill', handler);
+    return () => window.removeEventListener('redteam:copilot:fill', handler);
+  }, []);
+
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
   const isObj = form.profile === 'objective';

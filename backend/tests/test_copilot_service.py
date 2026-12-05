@@ -1,4 +1,5 @@
 """Pruebas del copiloto con BD temporal: nunca tocan la BD ni la IA reales."""
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -40,6 +41,7 @@ class CopilotServiceTests(unittest.IsolatedAsyncioTestCase):
         self.db.add(Artifact(plan_id=plan.id, test_id=passed.id, name="report.py",
                              artifact_type="final_report", source_code="print('ok')"))
         await self.db.commit()
+        self.pending_id = pending.id
         self.local_ai = Mock(available=Mock(return_value=False), provider="local", model="offline")
 
     async def asyncTearDown(self):
@@ -100,6 +102,56 @@ class CopilotServiceTests(unittest.IsolatedAsyncioTestCase):
                 self.db, "What should I do next?", "/results", self.plan_id, "en")
         self.assertEqual(out["mode"], "local")
         self.assertIn("Review the failed tests", out["reply"])
+
+    async def test_ai_fills_are_extracted_sanitised_and_resolved(self):
+        fills_json = json.dumps({
+            "plan": {"name": "Lab 1", "target": "https://lab.test/", "depth": "STANDARD",
+                     "methodology": "owasp", "profile": "sigiloso", "use_ai": True,
+                     "roeTiers": "0129", "roeTimeout": 240, "note": "x"},
+            "tests": [
+                {"order": 3, "command": "nmap -p- {target}", "artifact_type": "tls_check",
+                 "title": "TLS endurecido"},
+                {"order": 99, "command": "nope"},
+                {"order": 2, "artifact_type": "desconocido"},
+            ],
+        }, ensure_ascii=False)
+        reply = "Listo.\n\n```fills\n%s\n```" % fills_json
+        ai = Mock(available=Mock(return_value=True), provider="test", model="model",
+                  chat=AsyncMock(return_value=reply))
+        with patch.object(copilot_service, "get_claude_service", return_value=ai):
+            out = await copilot_service.chat(self.db, "Rellena el plan", "/", self.plan_id, "es")
+        self.assertEqual(out["mode"], "ai")
+        self.assertEqual(out["reply"], "Listo.")
+        fills = out["fills"]
+        self.assertEqual(fills["plan"], {
+            "name": "Lab 1", "target": "lab.test", "depth": "standard",
+            "methodology": "OWASP WSTG", "profile": "stealth", "use_ai": True,
+            "roeTiers": "012", "roeTimeout": "240",
+        })
+        self.assertEqual(fills["plan_id"], self.plan_id)
+        self.assertEqual(len(fills["tests"]), 2)
+        first, second = fills["tests"]
+        self.assertEqual(first["test_id"], self.pending_id)
+        self.assertEqual(first["order"], 3)
+        self.assertEqual(first["command"], "nmap -p- {target}")
+        self.assertEqual(first["artifact_type"], "tls_check")
+        self.assertEqual(first["title"], "TLS endurecido")
+        self.assertEqual(second["order"], 2)
+        self.assertEqual(second["title"], "Cabeceras HTTP")
+        self.assertNotIn("command", second)
+        self.assertNotIn("artifact_type", second)
+
+    async def test_local_mode_parses_key_values_into_plan_fills(self):
+        with patch.object(copilot_service, "get_claude_service", return_value=self.local_ai):
+            filled = await copilot_service.chat(
+                self.db, "target: 1.2.3.4, alcance: lab.test, profundidad: quick", "/", None, "es")
+            empty = await copilot_service.chat(self.db, "Resume los resultados", "/", None, "es")
+        self.assertEqual(filled["mode"], "local")
+        self.assertEqual(filled["fills"]["plan"]["target"], "1.2.3.4")
+        self.assertEqual(filled["fills"]["plan"]["scope"], "lab.test")
+        self.assertEqual(filled["fills"]["plan"]["depth"], "quick")
+        self.assertNotIn("tests", filled["fills"])
+        self.assertIsNone(empty["fills"])
 
     async def test_unknown_selected_plan_returns_404(self):
         with patch.object(copilot_service, "get_claude_service", return_value=self.local_ai):
