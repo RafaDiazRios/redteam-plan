@@ -13,10 +13,13 @@ Soporta:
 Las claves NUNCA se devuelven completas: solo una pista enmascarada (…últimos 4).
 """
 import asyncio
+import json
 import logging
 import os
+import re
 import shutil
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -38,6 +41,79 @@ RAPTOR_PATH = REPO_ROOT / "third_party" / "raptor" / "raptor.py"
 # claves gestionadas desde la UI (el resto de líneas del .env se respetan)
 MANAGED_KEYS = ("AI_PROVIDER", "AI_BASE_URL", "AI_API_KEY", "AI_MODEL",
                 "ANTHROPIC_API_KEY", "OPENAI_API_KEY")
+HISTORY_PATH = REPO_ROOT / "settings_history.json"
+LOG_PATHS = (REPO_ROOT / "uvicorn.err.log", REPO_ROOT / "app.err.log")
+
+
+def _read_history() -> list:
+    """Historial local de endpoints/modelos (sin secretos, solo hints enmascarados)."""
+    try:
+        return json.loads(HISTORY_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def _write_history(items: list):
+    HISTORY_PATH.write_text(json.dumps(items[:8], ensure_ascii=False, indent=2),
+                            encoding="utf-8")
+
+
+def _current_profile() -> dict:
+    claude = get_claude_service()
+    return {"provider": claude.provider,
+            "base_url": claude.base_url,
+            "model": claude.model,
+            "api_key_hint": _mask(claude.api_key),
+            "used_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+
+
+def _bootstrap_history() -> list:
+    """Recupera valores usados realmente (logs existentes), no presets inventados."""
+    if not LOG_PATHS:
+        return []
+    recovered = []
+    bases, models = [], []
+    last_used = 0.0
+    for log in LOG_PATHS:
+        try:
+            text = log.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        bases.extend(re.findall(r"https://[^/\s\"]+/v1", text))
+        models.extend(re.findall(r"modelo=([^|\s]+)", text))
+        last_used = max(last_used, log.stat().st_mtime)
+    if bases and models:
+        recovered.append({"provider": "openai", "base_url": bases[0], "model": models[0],
+                          "api_key_hint": "",
+                          "used_at": datetime.fromtimestamp(last_used, timezone.utc).isoformat(timespec="seconds")})
+    return recovered
+
+
+def _history_view() -> list:
+    history = _read_history()
+    # Fusiona el historial persistido con la evidencia de logs aunque ya exista
+    # algún registro: un archivo parcial no debe ocultar configuraciones reales.
+    for recovered in _bootstrap_history():
+        key = (recovered["provider"], recovered["base_url"], recovered["model"])
+        if not any((h.get("provider"), h.get("base_url"), h.get("model")) == key
+                   for h in history):
+            history.append(recovered)
+    current = _current_profile()
+    # El actual siempre primero; no hay duplicados de proveedor+URL+modelo.
+    key = (current["provider"], current["base_url"], current["model"])
+    history = [h for h in history
+               if (h.get("provider"), h.get("base_url"), h.get("model")) != key]
+    history.insert(0, current)
+    return history[:8]
+
+
+def _record_history():
+    reload_claude_service()
+    current = _current_profile()
+    history = [h for h in _history_view()
+               if (h.get("provider"), h.get("base_url"), h.get("model"))
+               != (current["provider"], current["base_url"], current["model"])]
+    _write_history([current, *history])
 
 
 class AiSettingsUpdate(BaseModel):
@@ -88,6 +164,7 @@ def _apply_updates(updates: dict):
     logger.info("IA operativa: disponible=%s | proveedor=%s | modelo=%s%s | ajustes guardados en %s (%s)",
                 claude.available(), claude.provider, claude.model, key_hint,
                 ENV_PATH, ", ".join(sorted(updates)))
+    _record_history()
 
 
 def _current_view() -> dict:
@@ -101,6 +178,10 @@ def _current_view() -> dict:
         "api_key_hint": _mask(os.getenv("AI_API_KEY")),
         "anthropic_key_hint": _mask(os.getenv("ANTHROPIC_API_KEY")),
         "openai_key_hint": _mask(os.getenv("OPENAI_API_KEY")),
+        "api_key_masked": _mask(os.getenv("AI_API_KEY")),
+        "anthropic_key_masked": _mask(os.getenv("ANTHROPIC_API_KEY")),
+        "openai_key_masked": _mask(os.getenv("OPENAI_API_KEY")),
+        "history": _history_view(),
         "ai_available": claude.available(),
         "claude_cli": bool(shutil.which("claude")),
         "raptor_present": RAPTOR_PATH.exists(),

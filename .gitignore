@@ -15,3 +15,5 @@ uvicorn.pid
 frontend/build/404.html
 *.log
 dist/
+settings_history.json
+app_history.*
