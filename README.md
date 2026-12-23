@@ -50,6 +50,12 @@ $env:AI_API_KEY  = "hf_..."
 $env:AI_MODEL    = "meta-llama/Llama-3.1-8B-Instruct"
 .\run_desktop.bat
 ```
+
+El selector de motor (Anthropic nativo ↔ OpenAI-compatible) está **arriba y abajo de Ajustes**: se aplica en caliente y las credenciales quedan separadas.
+
+Para cualquier **inference endpoint OpenAI-compatible**, usa el campo de Base URL, modelo y clave y guarda en Ajustes; también puedes configurarlo por entorno:
+
+```
 ```bash
 # Kali / bash — p. ej. Ollama en local
 export AI_BASE_URL="http://localhost:11434/v1"
@@ -79,7 +85,10 @@ Requiere IA configurada (ver arriba). Endpoints: `POST/GET /api/plans/{id}/objec
 | POST | `/api/plans/generate` | Genera plan + pruebas + artefactos |
 | GET | `/api/plans` · `/api/plans/{id}` | Lista / detalle con resultados |
 | POST | `/api/plans/{id}/run` | Ejecución secuencial en segundo plano |
-| POST | `/api/plans/{id}/autopilot` | Ejecuta todo y repara cada fallo con IA (autónomo) |
+| POST | `/api/plans/{id}/autopilot` | Ejecuta todo y repara cada fallo (determinista + IA, autónomo) |
+| POST | `/api/plans/{id}/stop` | Emergency stop: mata el árbol del proceso y detiene el plan |
+| POST | `/api/plans/{id}/exploit-plan` | Qué ha encontrado cada prueba + plan de explotación (IA, fallback local) |
+| GET | `/api/plans/{id}/exploit-plan` | Progreso y documento del plan de explotación |
 | POST | `/api/plans/{id}/objective` | Perfil Objetivo: la IA decide y ejecuta hasta el objetivo (RoE) |
 | GET | `/api/plans/{id}/objective` | Progreso + aprobación pendiente + señal de parada |
 | POST | `/api/plans/{id}/objective/approval` | Contesta la propuesta: approve / approve_tier / deny |
@@ -88,6 +97,8 @@ Requiere IA configurada (ver arriba). Endpoints: `POST/GET /api/plans/{id}/objec
 | POST | `/api/plans/{id}/reset` | Reinicia resultados |
 | DELETE | `/api/plans/{id}` | Borra plan, artefactos y resultados |
 | POST | `/api/tests/{id}/execute` | Ejecuta una prueba |
+| POST | `/api/tests/{id}/stop` | Parar el artefacto que está en ejecución |
+| POST | `/api/tests/{id}/heal` | Auto-reparación determinista; si hay IA y no basta, encadena con ella |
 | POST | `/api/tests/{id}/autofix` | Reparación IA de la prueba fallida (máx. 3 intentos) |
 | POST | `/api/tests/{id}/regenerate` | Regenera su artefacto (IA opcional) |
 | PUT | `/api/tests/{id}` | Edita comando/título (pasa a pendiente) |

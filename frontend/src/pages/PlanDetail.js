@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft, BarChart3, Bot, ChevronDown, ChevronUp, Crosshair, FileText, Loader2, Pencil, Play,
-  RotateCcw, Sparkles, Square, Target, Terminal, X, Wrench,
+  RotateCcw, Sparkles, Square, Target, Terminal, X, Wrench, Zap,
 } from 'lucide-react';
 import { useApp } from '../context';
 import { useTranslation } from '../i18n/translations';
@@ -306,6 +306,37 @@ function PlanDetail() {
     }
   };
 
+  // Mythos-Heal: auto-reparación determinista (funciona sin IA; con IA escala solo)
+  const [healId, setHealId] = useState(null);
+
+  const startHeal = async (test) => {
+    setNotice(null);
+    setError('');
+    try {
+      const res = await fetch(`${apiBase}/api/tests/${test.id}/heal`, { method: 'POST' });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.detail || t('common.error'));
+      setHealId(test.id);
+    } catch (err) {
+      setError(err.message || t('common.apiError'));
+    }
+  };
+
+  // mientras dura la auto-reparación, refresca; cuando termina, carga final
+  useEffect(() => {
+    if (!healId) return undefined;
+    const iv = setInterval(loadData, 2500);
+    return () => clearInterval(iv);
+  }, [healId, loadData]);
+  useEffect(() => {
+    if (!healId || !data) return;
+    const t = (data.tests || []).find((x) => x.id === healId);
+    if (t && t.healing && t.healing.status !== 'running') {
+      setHealId(null);
+      loadData();
+    }
+  }, [data, healId, loadData]);
+
   // polling del progreso de la reparación (JSON en /results)
   const fpKey = fixProg ? `${fixProg.testId}:${fixProg.data ? fixProg.data.status : 'start'}` : null;
   useEffect(() => {
@@ -364,6 +395,40 @@ function PlanDetail() {
       setError(err.message || t('common.apiError'));
     } finally {
       setBusyPlan(false);
+    }
+  };
+
+  const emergencyStop = async () => {
+    setBusyPlan(true);
+    setError('');
+    setNotice(null);
+    try {
+      const res = await fetch(`${apiBase}/api/plans/${id}/stop`, { method: 'POST' });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.detail || t('common.error'));
+      setNotice({ text: t('results.stop'), planId: data.plan.id });
+      loadData();
+    } catch (err) {
+      setError(err.message || t('common.apiError'));
+    } finally {
+      setBusyPlan(false);
+    }
+  };
+
+  const stopOne = async (test) => {
+    setBusyTest(test.id);
+    setBusyAction('stop');
+    setError('');
+    try {
+      const res = await fetch(`${apiBase}/api/tests/${test.id}/stop`, { method: 'POST' });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.detail || t('common.error'));
+      loadData();
+    } catch (err) {
+      setError(err.message || t('common.apiError'));
+    } finally {
+      setBusyTest(null);
+      setBusyAction(null);
     }
   };
 
@@ -460,6 +525,23 @@ function PlanDetail() {
         <div className="flex items-center gap-2">
           {test.duration_ms != null && <span className="text-xs text-gray-600">{fmtDur(test.duration_ms)}</span>}
           <StatusBadge status={test.status} lang={lang} />
+          {test.healing && test.healing.resultado === 'healed' && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold uppercase tracking-wide bg-green-500/15 text-green-400 border-green-500/40">
+              <Zap size={10} /> {t('heal.fixed')}
+            </span>
+          )}
+          {test.healing && test.healing.status === 'running' && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold uppercase tracking-wide bg-amber-500/15 text-amber-400 border-amber-500/40">
+              <Loader2 size={10} className="animate-spin" /> {t('heal.healing')}
+            </span>
+          )}
+          {test.status === 'running' && (
+            <button onClick={() => stopOne(test)} disabled={busyTest === test.id}
+              title={t('results.stopTip')}
+              className="p-2 rounded-lg bg-red-900/50 border border-red-600/60 text-red-200 disabled:opacity-40">
+              <Square size={14} className="fill-current" />
+            </button>
+          )}
           <button onClick={() => runOne(test)} disabled={running || busyTest === test.id} title={t('plan.run')}
             className="p-2 rounded-lg bg-gray-800 hover:bg-gray-700 disabled:opacity-40">
             {busyTest === test.id && busyAction === 'run' ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
@@ -479,6 +561,14 @@ function PlanDetail() {
               <Wrench size={14} />
             </button>
           )}
+          {test.status === 'fail' && (test.artifact_type || test.command) && (
+            <button onClick={() => startHeal(test)}
+              disabled={running || busyTest === test.id || fixActive}
+              title={t('heal.btn')}
+              className="p-2 rounded-lg bg-amber-900/30 hover:bg-amber-900/50 disabled:opacity-40 text-amber-300 border border-amber-700/40">
+              <Zap size={14} />
+            </button>
+          )}
           {(test.output || test.error || test.results_json) && (
             <button onClick={() => setExpanded(expanded === test.id ? null : test.id)}
               className="p-2 rounded-lg bg-gray-800 hover:bg-gray-700">
@@ -490,6 +580,12 @@ function PlanDetail() {
       {expanded === test.id && (
         <div className="mt-3 bg-black/60 rounded-lg border border-gray-800 p-3 space-y-2">
           {test.error && <pre className="text-xs text-red-400 whitespace-pre-wrap">{t('common.error')}: {test.error}</pre>}
+          {test.diagnosis && (
+            <div className="rounded-lg border border-amber-700/40 bg-amber-900/10 p-2.5">
+              <p className="text-[11px] uppercase tracking-wide text-amber-300/80 mb-1">{t('heal.title')}</p>
+              <pre className="text-xs text-amber-100/90 whitespace-pre-wrap">{test.diagnosis}</pre>
+            </div>
+          )}
           {test.output
             ? <pre className="text-xs text-gray-300 whitespace-pre-wrap max-h-72 overflow-y-auto">{test.output}</pre>
             : (!test.error && <p className="text-xs text-gray-600">—</p>)}
@@ -701,10 +797,11 @@ function PlanDetail() {
               {apActive ? <Loader2 size={14} className="animate-spin" /> : <Bot size={14} />}
               {t('plan.autopilot')}
             </button>
-            <button onClick={runAll} disabled={running || busyPlan}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 text-xs font-semibold">
-              {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
-              {running ? t('plan.running') : t('plan.runAll')}
+            <button onClick={running ? emergencyStop : runAll} disabled={busyPlan}
+              title={running ? t('results.stopTip') : t('plan.runAll')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg disabled:opacity-50 text-xs font-semibold ${running ? 'bg-amber-700 hover:bg-amber-600 text-white' : 'bg-red-600 hover:bg-red-500 text-white'}`}>
+              {running ? <Square size={12} className="fill-current" /> : <Play size={14} />}
+              {running ? t('results.stop') : busyPlan ? <Loader2 size={14} className="animate-spin" /> : t('plan.runAll')}
             </button>
           </div>
         </div>

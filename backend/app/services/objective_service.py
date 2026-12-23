@@ -682,6 +682,12 @@ async def run_objective(plan_id):
                         proposal["command"], test.status, test.returncode,
                         (test.output or "")[-3000:], (test.error or "")[-1200:])
 
+                    # --- salida inmediata de un emergency stop externo
+                    if stop_requested(plan_id):
+                        save(status="stopped", stage="", reason="detenido por el usuario",
+                             message="Parada de emergencia solicitada por el operador")
+                        return
+
                     # --- paradas duras por senales del entorno
                     honeypot = _marker_hit(out_blob, HONEYPOT_MARKERS)
                     if honeypot:

@@ -10,6 +10,7 @@ const BADGES = {
   pending: 'bg-gray-800/80 text-gray-400 border-gray-700',
   pass: 'bg-green-500/15 text-green-400 border-green-500/40',
   fail: 'bg-red-500/15 text-red-400 border-red-500/40',
+  stopped: 'bg-gray-500/25 text-gray-300 border-gray-400/50',
 };
 
 export function StatusBadge({ status, lang }) {

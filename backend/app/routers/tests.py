@@ -9,8 +9,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
 from app.models.database import Plan, TestItem, get_db
 from app.serializers import test_out, art_out
 from app.services.artifact_service import create_artifact
-from app.services.executor_service import execute_test
-from app.services import autofix_service
+from app.services.executor_service import execute_test, request_stop, clear_stop
+from app.services import autofix_service, healer_service
 from app.services.claude_service import get_claude_service
 
 router = APIRouter(prefix="/api/tests", tags=["tests"])
@@ -31,13 +31,17 @@ async def _get_plan(db, plan_id: int) -> Plan:
 
 
 @router.post("/{test_id}/execute")
-async def execute(test_id: int, db: AsyncSession = Depends(get_db)):
+async def execute(test_id: int, background: BackgroundTasks, db: AsyncSession = Depends(get_db)):
     """Ejecuta una prueba concreta ahora mismo."""
     test = await _get_test(db, test_id)
     plan = await _get_plan(db, test.plan_id)
     if plan.status == "running":
         raise HTTPException(status_code=409, detail="El plan ya se esta ejecutando; espera a que termine")
+    clear_stop(plan.id)  # una ejecución individual nueva no hereda ningún stop antiguo
     test = await execute_test(test, plan, db)
+    if test.status == "fail" and healer_service.try_acquire(test.id):
+        # Mythos-Heal: tras un fallo, la auto-reparación sale sola (2.º plano)
+        background.add_task(healer_service.run_heal, test.id)
     return test_out(test, output_limit=20000)
 
 
@@ -58,6 +62,37 @@ async def autofix(test_id: int, background: BackgroundTasks, db: AsyncSession = 
         raise HTTPException(status_code=409, detail="Ya hay una reparacion con IA en curso para esta prueba")
     background.add_task(autofix_service.run_autofix, test_id)
     return {"message": "Reparacion con IA iniciada", "test_id": test_id}
+
+
+@router.post("/{test_id}/heal", status_code=202)
+async def heal(test_id: int, background: BackgroundTasks, db: AsyncSession = Depends(get_db)):
+    """Auto-reparación determinista (Mythos-Heal): diagnostica el fallo, aplica
+    remedios conocidos (reintento / regenerar desde plantilla) y reejecuta.
+    Funciona sin IA; si hay IA y no basta, encadena la reparación con IA."""
+    test = await _get_test(db, test_id)
+    plan = await _get_plan(db, test.plan_id)
+    if plan.status == "running" or test.status == "running":
+        raise HTTPException(status_code=409, detail="El plan o la prueba se estan ejecutando; espera a que terminen")
+    if not (test.artifact_type or test.artifact_id or test.command):
+        raise HTTPException(status_code=400, detail="La prueba no tiene artefacto ni comando que reparar")
+    if test.status not in ("fail", "stopped"):
+        raise HTTPException(status_code=400, detail="La prueba no esta en FALLÓ/DETENIDA: nada que reparar")
+    if not healer_service.try_acquire(test_id):
+        raise HTTPException(status_code=409, detail="Ya hay una auto-reparacion en curso para esta prueba")
+    background.add_task(healer_service.run_heal, test_id)
+    return {"message": "Auto-reparacion (Mythos-Heal) iniciada", "test_id": test_id}
+
+
+@router.post("/{test_id}/stop", status_code=202)
+async def stop_test(test_id: int, db: AsyncSession = Depends(get_db)):
+    """Emergency stop del artefacto que está corriendo (o del plan al que pertenece)."""
+    test = await _get_test(db, test_id)
+    plan = await _get_plan(db, test.plan_id)
+    if test.status != "running" and plan.status != "running":
+        raise HTTPException(400, "La prueba y el plan no están ejecutándose: nada que parar")
+    killed = await request_stop(plan.id)
+    return {"message": "Emergency stop del artefacto solicitado",
+            "test_id": test_id, "plan_id": plan.id, "process_killed": killed}
 
 
 @router.post("/{test_id}/regenerate", status_code=201)

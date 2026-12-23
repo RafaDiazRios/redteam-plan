@@ -23,7 +23,7 @@ from app.config import settings
 from app.models.database import Artifact, Plan, TestItem, AsyncSessionLocal
 from app.services.artifact_service import create_artifact
 from app.services.claude_service import get_claude_service
-from app.services.executor_service import execute_test
+from app.services.executor_service import execute_test, stop_requested
 
 logger = logging.getLogger(__name__)
 
@@ -158,6 +158,11 @@ async def repair_loop(db, test, plan, prog_path=None, max_attempts=MAX_FIX_ATTEM
     history = []
     try:
         for n in range(1, max_attempts + 1):
+            if stop_requested(plan.id):
+                progress["status"] = "stopped"
+                progress["message"] = "Reparación detenida por el operador (emergency stop)"
+                save()
+                return progress
             source = None
             if test.artifact_id:
                 art = (await db.execute(
@@ -208,6 +213,11 @@ async def repair_loop(db, test, plan, prog_path=None, max_attempts=MAX_FIX_ATTEM
 
             # 3) reejecutar (la salida se ve en la consola en vivo del front)
             await execute_test(test, plan, db)
+            if stop_requested(plan.id):
+                progress["status"] = "stopped"
+                progress["message"] = "Reparación detenida por el operador (emergency stop)"
+                save()
+                return progress
             progress["attempts"].append({
                 "n": n, "status": test.status, "returncode": test.returncode,
                 "diagnosis": diagnosis, "error": (test.error or "")[:600]})

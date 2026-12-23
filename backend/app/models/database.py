@@ -52,6 +52,8 @@ class TestItem(Base):
     returncode = Column(Integer)
     duration_ms = Column(Integer)
     results_json = Column(JSON)
+    diagnosis = Column(Text)  # diagnóstico humano del fallo (Mythos-Heal: causa+acciones+siguiente paso)
+    healing = Column(JSON)    # memoria de auto-reparación (decisiones OODA, auditable)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     plan = relationship("Plan", back_populates="tests")
@@ -94,6 +96,12 @@ def _migrate_sqlite(sync_conn):
         to_add.append("ALTER TABLE plans ADD COLUMN objective TEXT")
     if "roe" not in cols:
         to_add.append("ALTER TABLE plans ADD COLUMN roe JSON")
+    tests_cols = [row[1] for row in sync_conn.execute(text("PRAGMA table_info(tests)")).fetchall()]
+    if tests_cols:
+        if "diagnosis" not in tests_cols:
+            to_add.append("ALTER TABLE tests ADD COLUMN diagnosis TEXT")
+        if "healing" not in tests_cols:
+            to_add.append("ALTER TABLE tests ADD COLUMN healing JSON")
     for stmt in to_add:
         sync_conn.execute(text(stmt))
 

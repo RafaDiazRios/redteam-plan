@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  BarChart3, Bot, ChevronDown, ChevronUp, Download, FileText, Loader2, RotateCcw, Send, Sparkles,
+  BarChart3, Bot, ChevronDown, ChevronUp, Download, FileText, Loader2, RotateCcw, Send, Sparkles, Square, Zap,
 } from 'lucide-react';
 import { useApp } from '../context';
 import { useTranslation } from '../i18n/translations';
@@ -21,6 +21,10 @@ function Results() {
   const [thinking, setThinking] = useState(false);
   const [error, setError] = useState('');
   const [openTest, setOpenTest] = useState(null);
+  const [healingId, setHealingId] = useState(null);
+  const [exploit, setExploit] = useState(null);
+  const [exploitWaiting, setExploitWaiting] = useState(false);
+  const [stopBusy, setStopBusy] = useState(false);
   const chatEndRef = useRef(null);
 
   const loadPlans = useCallback(async () => {
@@ -69,13 +73,22 @@ function Results() {
   useEffect(() => { loadPlans(); }, [loadPlans]);
   useEffect(() => { setOpenTest(null); setInput(''); loadData(); loadBriefing(); loadHistory(); }, [loadData, loadBriefing, loadHistory]);
 
-  // Si el plan está en marcha, los resultados se actualizan solos
+  // Si el plan está en marcha (o hay una auto-reparación), se actualiza solo
   const running = data ? data.plan.status === 'running' : false;
   useEffect(() => {
-    if (!running) return undefined;
+    if (!running && !healingId) return undefined;
     const iv = setInterval(loadData, 2500);
     return () => clearInterval(iv);
-  }, [running, loadData]);
+  }, [running, healingId, loadData]);
+
+  // Mythos-Heal: cuando la auto-reparación termina, quita el extra-polling
+  useEffect(() => {
+    if (!healingId || !data) return;
+    const t = (data.tests || []).find((x) => x.id === healingId);
+    if (t && t.healing && ['healed', 'failed', 'done', 'escalated_ai'].includes(t.healing.status)) {
+      setHealingId(null);
+    }
+  }, [data, healingId]);
 
   useEffect(() => {
     if (chatEndRef.current) chatEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -116,9 +129,80 @@ function Results() {
     URL.revokeObjectURL(a.href);
   };
 
+  const fetchExploit = useCallback(async () => {
+    if (!planId) { setExploit(null); return; }
+    try {
+      const res = await fetch(`${apiBase}/api/plans/${planId}/exploit-plan`, { cache: 'no-store' });
+      if (res.ok) setExploit(await res.json());
+    } catch (err) { /* el doc puede no existir todavía */ }
+  }, [apiBase, planId]);
+
+  useEffect(() => { setExploit(null); fetchExploit(); }, [fetchExploit]);
+  useEffect(() => {
+    // Al terminar una ejecución, trae también el plan que se va generando solo;
+    // el efecto de polling propio lo actualiza hasta que esté listo.
+    if (data && data.plan.status !== 'running') fetchExploit();
+  }, [data ? data.plan.status : '', fetchExploit]);
+  useEffect(() => {
+    if (!exploit || exploit.status !== 'running') { setExploitWaiting(false); return undefined; }
+    const iv = setInterval(fetchExploit, 2000);
+    return () => clearInterval(iv);
+  }, [exploit, fetchExploit]);
+
+  const createExploit = async () => {
+    if (exploitWaiting || !planId) return;
+    setExploitWaiting(true);
+    setError('');
+    try {
+      const res = await fetch(`${apiBase}/api/plans/${planId}/exploit-plan`, { method: 'POST' });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.detail || t('common.error'));
+      setExploit(out);
+      await fetchExploit();
+    } catch (err) {
+      setExploitWaiting(false);
+      setError(err.message || t('common.apiError'));
+    }
+  };
+
+  const stopPlan = async () => {
+    if (stopBusy || !planId) return;
+    setStopBusy(true);
+    setError('');
+    try {
+      const res = await fetch(`${apiBase}/api/plans/${planId}/stop`, { method: 'POST' });
+      if (!res.ok) {
+        const out = await res.json().catch(() => ({}));
+        throw new Error(out.detail || t('common.error'));
+      }
+      loadData();
+    } catch (err) {
+      setError(err.message || t('common.apiError'));
+    } finally {
+      setStopBusy(false);
+    }
+  };
+
+  // Mythos-Heal: auto-reparación determinista (funciona sin IA; con IA escala solo)
+  const healTest = async (test) => {
+    if (healingId) return;
+    setHealingId(test.id);
+    try {
+      const res = await fetch(`${apiBase}/api/tests/${test.id}/heal`, { method: 'POST' });
+      if (!res.ok) {
+        const out = await res.json().catch(() => ({}));
+        setError(out.detail || t('common.error'));
+        setHealingId(null);
+      }
+    } catch (err) {
+      setError(t('common.apiError'));
+      setHealingId(null);
+    }
+  };
+
   const reportTest = data ? data.tests.find((x) => x.artifact_type === 'final_report' && x.results_json && x.results_json.report) : null;
   const findings = reportTest ? (reportTest.results_json.findings || []) : [];
-  const executed = data ? data.tests.filter((x) => x.status === 'pass' || x.status === 'fail') : [];
+  const executed = data ? data.tests.filter((x) => x.status === 'pass' || x.status === 'fail' || x.status === 'stopped') : [];
   const pendingCount = data ? data.tests.length - executed.length : 0;
 
   const planSelect = (
@@ -167,10 +251,42 @@ function Results() {
         <Chip tone="purple">{test.tool}</Chip>
         {test.duration_ms != null && <span className="text-xs text-gray-600">{(test.duration_ms / 1000).toFixed(1)}s</span>}
         <StatusBadge status={test.status} lang={lang} />
+        {test.healing && test.healing.resultado === 'healed' && (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold uppercase tracking-wide bg-green-500/15 text-green-400 border-green-500/40">
+            <Zap size={10} /> {t('heal.fixed')}
+          </span>
+        )}
+        {test.healing && test.healing.status === 'running' && (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold uppercase tracking-wide bg-amber-500/15 text-amber-400 border-amber-500/40">
+            <Loader2 size={10} className="animate-spin" /> {t('heal.healing')}
+          </span>
+        )}
         {openTest === test.id ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
       </button>
       {openTest === test.id && (
         <div className="border-t border-gray-800 p-4 bg-black/50 space-y-3">
+          {(test.status === 'fail' || test.status === 'stopped' || (test.healing && test.healing.resultado === 'healed')) && (
+            <div className="rounded-lg border border-amber-700/40 bg-amber-900/10 p-3 space-y-2">
+              <p className="text-[11px] uppercase tracking-wide text-amber-300/80">{t('heal.title')}</p>
+              {test.healing && (
+                <p className="text-[11px] text-gray-400">
+                  {t('heal.cause')}: <span className="text-amber-200">{test.healing.categoria}</span> ·{' '}
+                  {Math.round((test.healing.confianza || 0) * 100)}%
+                </p>
+              )}
+              {test.diagnosis
+                ? <pre className="text-xs text-amber-100/90 whitespace-pre-wrap">{test.diagnosis}</pre>
+                : <p className="text-xs text-gray-400">{t('heal.exhausted')}</p>}
+              {['fail', 'stopped'].includes(test.status) && (
+                <button onClick={() => healTest(test)} disabled={!!healingId}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600/20 border border-amber-600/40 text-xs text-amber-200 hover:bg-amber-600/30 disabled:opacity-40">
+                  {healingId === test.id || (test.healing && test.healing.status === 'running')
+                    ? <><Loader2 size={12} className="animate-spin" /> {t('heal.btnBusy')}</>
+                    : <><Zap size={12} /> {t('heal.btn')}</>}
+                </button>
+              )}
+            </div>
+          )}
           {test.error && <pre className="text-xs text-red-400 whitespace-pre-wrap">{t('common.error')}: {test.error}</pre>}
           {test.output && <pre className="text-xs text-gray-300 whitespace-pre-wrap max-h-64 overflow-y-auto">{test.output}</pre>}
           {test.results_json && (
@@ -217,7 +333,43 @@ function Results() {
               </div>
               <ProgressBar passed={data.plan.progress.passed} failed={data.plan.progress.failed}
                 total={data.plan.progress.total} label={t('plans.progress')} />
+              {running && (
+                <button onClick={stopPlan} disabled={stopBusy} title={t('results.stopTip')}
+                  className="mt-3 inline-flex items-center gap-2 rounded-lg border border-amber-600/50 bg-amber-900/25 px-3 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-900/50 disabled:opacity-40">
+                  {stopBusy ? <Loader2 size={13} className="animate-spin" /> : <Square size={13} className="fill-current" />}
+                  {t('results.stop')}
+                </button>)}
+
               {running && <p className="text-[11px] text-amber-400/80 mt-2">{t('plan.running')} — {t('results.autorefresh')}</p>}
+            </div>
+
+            <div className="bg-gray-900/70 border border-purple-800/40 rounded-xl p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <p className="text-xs uppercase tracking-wide text-purple-300">{t('exploit.title')}</p>
+                <button onClick={createExploit} disabled={exploitWaiting || running || !executed.length}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-purple-600/40 bg-purple-600/20 px-3 py-1.5 text-xs text-purple-200 hover:bg-purple-600/30 disabled:opacity-40">
+                  {exploitWaiting || (exploit && exploit.status === 'running')
+                    ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+                  {exploitWaiting || (exploit && exploit.status === 'running') ? t('exploit.generating') : t('exploit.generate')}
+                </button>
+              </div>
+              {exploit && exploit.ia_error && (
+                <p className="mb-3 rounded border border-amber-700/40 bg-amber-900/10 p-2 text-[11px] text-amber-200/90">
+                  {t('heal.title')}: la IA no respondió. Análisis determinista disponible ({exploit.ia_error})
+                </p>
+              )}
+              {exploit && exploit.status === 'done' && exploit.markdown ? (
+                <>
+                  <div className="max-h-[70vh] overflow-y-auto text-sm text-gray-200"><Markdown text={exploit.markdown} /></div>
+                  <a href={`${apiBase}/results/plan_${data.plan.id}/plan_explotacion.md`} target="_blank" rel="noreferrer"
+                    className="mt-3 inline-block text-xs text-purple-300 underline hover:text-white">{t('exploit.doc')} → plan_explotacion.md</a>
+                </>
+              ) : (
+                <p className="text-xs text-gray-400">{exploitWaiting || (exploit && exploit.status === 'running') ? t('exploit.generating') : t('exploit.none')}</p>
+              )}
+              {exploit && exploit.status === 'error' && (
+                <p className="mt-2 text-xs text-red-300">{exploit.message}</p>
+              )}
             </div>
 
             {findings.length > 0 && (

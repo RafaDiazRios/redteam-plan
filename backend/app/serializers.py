@@ -51,6 +51,8 @@ def test_out(t, output_limit: int = 4000):
         "output": (t.output or "")[:output_limit],
         "error": (t.error or "")[:2000],
         "results_json": t.results_json,
+        "diagnosis": (getattr(t, "diagnosis", None) or "")[:1500],
+        "healing": getattr(t, "healing", None),
     }
 
 

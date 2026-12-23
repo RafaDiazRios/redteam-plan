@@ -12,7 +12,7 @@ from app.config import settings
 from app.models.database import Artifact, CompanionMsg, Plan, TestItem, get_db
 from app.serializers import plan_out, test_out, art_out
 from app.services.artifact_service import create_artifact
-from app.services.executor_service import run_plan
+from app.services.executor_service import run_plan, request_stop, stop_requested
 from app.services.planner_service import generate_plan
 from app.services import autopilot_service
 from app.services import objective_service
@@ -179,6 +179,56 @@ async def autopilot(plan_id: int, background: BackgroundTasks, db: AsyncSession 
     return {"message": "Autopilot iniciado", "plan_id": plan_id}
 
 
+@router.post("/{plan_id}/stop", status_code=202)
+async def stop_plan(plan_id: int, db: AsyncSession = Depends(get_db)):
+    """Emergency stop global: mata el proceso vivo del artefacto (árbol completo)
+    y para el siguiente. También cubre el perfil Objetivo y los bucles de reparación."""
+    plan = (await db.execute(select(Plan).where(Plan.id == plan_id))).scalar_one_or_none()
+    if not plan:
+        raise HTTPException(status_code=404, detail="Plan no encontrado")
+    era_running = plan.status == "running"
+    killed = await request_stop(plan_id)
+    if plan_id in getattr(objective_service, "_active", set()):
+        objective_service.request_stop(plan_id)
+    return {"message": "Emergency stop solicitado", "plan_id": plan_id,
+            "running_before": era_running, "process_killed": killed}
+
+
+@router.get("/{plan_id}/exploit-plan")
+async def get_exploit_plan(plan_id: int, db: AsyncSession = Depends(get_db)):
+    """Progreso/disponibilidad del plan de explotación del plan ya ejecutado."""
+    import json as _json
+    path = settings.RESULTS_DIR / f"plan_{plan_id}" / "plan_explotacion.json"
+    if not path.exists():
+        return {"status": "none"}
+    try:
+        progress = _json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        raise HTTPException(500, detail="No se pudo leer el progreso del plan de explotación")
+    if progress.get("status") == "done":
+        progress["markdown_url"] = f"/results/plan_{plan_id}/plan_explotacion.md"
+        try:
+            progress["markdown"] = (path.parent / "plan_explotacion.md").read_text(encoding="utf-8")
+        except OSError:
+            progress["markdown"] = ""
+    return progress
+
+
+@router.post("/{plan_id}/exploit-plan", status_code=202)
+async def create_exploit_plan(plan_id: int, background: BackgroundTasks,
+                              db: AsyncSession = Depends(get_db)):
+    """La IA analiza cada artefacto y elabora el plan de explotación (fallback local)."""
+    from app.services import exploit_plan_service
+    plan = (await db.execute(select(Plan).where(Plan.id == plan_id))).scalar_one_or_none()
+    if not plan:
+        raise HTTPException(404, "Plan no encontrado")
+    if plan.status == "running":
+        raise HTTPException(409, "El plan se está ejecutando: espera o usa emergency stop primero")
+    background.add_task(exploit_plan_service.generate, plan_id, False)
+    return {"message": "La IA está elaborando el plan de explotación",
+            "plan_id": plan_id, "status": "running"}
+
+
 # ------------------------------------------------------ perfil Objetivo (IA al mando)
 
 @router.put("/{plan_id}/objective")
@@ -286,7 +336,8 @@ async def reset(plan_id: int, db: AsyncSession = Depends(get_db)):
     if plan.status == "running":
         raise HTTPException(status_code=409, detail="El plan se esta ejecutando")
     await db.execute(sql_update(TestItem).where(TestItem.plan_id == plan_id).values(
-        status="pending", output=None, error=None, returncode=None, duration_ms=None, results_json=None))
+        status="pending", output=None, error=None, returncode=None, duration_ms=None,
+        results_json=None, diagnosis=None, healing=None))
     plan.status = "draft"
     await db.commit()
     return {"message": "Plan reiniciado", "plan_id": plan_id}

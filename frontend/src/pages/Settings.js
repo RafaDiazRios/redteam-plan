@@ -143,9 +143,57 @@ export default function SettingsPage() {
     </Field>
   );
 
+  const switchProvider = async (provider) => {
+    const actual = form.provider || (info && info.provider) || '';
+    if (busy || provider === actual) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    setTestResult(null);
+    setForm((f) => ({ ...f, provider }));
+    try {
+      const j = await put({ provider });
+      if (provider === 'anthropic' && !j.anthropic_key_hint) {
+        setNotice('Anthropic: añade tu clave en el bloque de claves.');
+      } else if (provider === 'openai' && !j.base_url) {
+        setNotice('Endpoint: completa Base URL, modelo y clave de la API y pulsa Guardar.');
+      } else {
+        setNotice(`${t('settings.switchHint')}: ${provider}`);
+      }
+    } catch (err) {
+      setForm((f) => ({ ...f, provider: actual }));
+      setError(err.message || t('common.apiError'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const providerSwitch = (compact = false) => (
+    <div className={`flex flex-wrap items-center gap-2 rounded-xl border border-purple-800/40 bg-purple-950/30 p-3 ${compact ? 'justify-center' : ''}`}
+      role="group" aria-label={t('settings.provider')}>
+      <span className="text-[11px] uppercase tracking-wide text-purple-300/90">{t('settings.provider')}</span>
+      {[
+        ['anthropic', 'Claude · Anthropic'],
+        ['openai', 'OpenAI-compatible endpoint'],
+      ].map(([provider, label]) => {
+        const active = (form.provider || (info && info.provider)) === provider;
+        return (
+          <button key={provider} type="button" onClick={() => switchProvider(provider)}
+            aria-pressed={active} disabled={busy}
+            className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors disabled:opacity-40 ${
+              active ? 'border-purple-400 bg-purple-600 text-white' : 'border-gray-700 bg-gray-800 text-gray-300 hover:text-white'}`}>
+            {label}
+          </button>
+        );
+      })}
+      <span className="text-[10px] text-gray-500">{t('settings.switchHint')}</span>
+    </div>
+  );
+
   return (
     <div className="max-w-3xl">
       <PageHeader icon={Bot} title={t('settings.title')} subtitle={t('settings.subtitle')} />
+      {providerSwitch(false)}
       <ErrorNote message={error} />
 
       {notice && (
@@ -252,6 +300,10 @@ export default function SettingsPage() {
           )}
         </div>
       )}
+
+      <div className="sticky bottom-3 z-30 -mx-1 px-1 py-2 bg-gray-950/95">
+        {providerSwitch(true)}
+      </div>
 
       <p className="mt-5 text-[11px] text-gray-600">{t('settings.storedNote')}{info ? ` (${info.env_file})` : ''}</p>
     </div>

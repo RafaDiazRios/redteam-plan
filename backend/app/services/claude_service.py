@@ -30,7 +30,15 @@ class ClaudeService:
         self.provider = os.getenv("AI_PROVIDER", "").strip().lower()
         if self.provider not in ("anthropic", "openai"):
             self.provider = "openai" if self.base_url else "anthropic"
-        self.api_key = (os.getenv("AI_API_KEY") or os.getenv("ANTHROPIC_API_KEY") or "").strip()
+        if self.provider == "anthropic":
+            # Claude directo: siempre el SDK oficial + su clave propia.
+            # Si el usuario antes tenía un endpoint OpenAI, su URL no contamina Anthropic.
+            self.base_url = ""
+            self.api_key = (os.getenv("ANTHROPIC_API_KEY") or os.getenv("AI_API_KEY")
+                            or os.getenv("OPENAI_API_KEY") or "").strip()
+        else:
+            self.api_key = (os.getenv("AI_API_KEY") or os.getenv("OPENAI_API_KEY")
+                            or os.getenv("ANTHROPIC_API_KEY") or "").strip()
         self.model = (os.getenv("AI_MODEL") or os.getenv("CLAUDE_MODEL") or "claude-opus-4-5").strip()
         self._client = None
         self._sdk = None
